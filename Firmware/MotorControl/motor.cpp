@@ -318,6 +318,9 @@ bool Motor::setup() {
     constexpr float kMargin = 0.90f;
     constexpr float max_output_swing = 1.35f; // [V] out of amplifier
     float max_unity_gain_current = kMargin * max_output_swing * shunt_conductance_; // [A]
+    
+    // 75100 注释
+    /*
     float requested_gain = max_unity_gain_current / config_.requested_current_range; // [V/V]
     
     float actual_gain;
@@ -326,13 +329,16 @@ bool Motor::setup() {
 
     // Values for current controller
     phase_current_rev_gain_ = 1.0f / actual_gain;
+    */
+    
     // Clip all current control to actual usable range
     max_allowed_current_ = max_unity_gain_current * phase_current_rev_gain_;
 
     max_dc_calib_ = 0.1f * max_allowed_current_;
-
-    if (!gate_driver_.init())
-        return false;
+    
+    // 75100
+    // if (!gate_driver_.init())
+    //     return false;
 
     return true;
 }
@@ -345,12 +351,15 @@ void Motor::disarm_with_error(Motor::Error error){
 }
 
 bool Motor::do_checks(uint32_t timestamp) {
+    // 75100 注释
+    /*
     gate_driver_.do_checks();
 
     if (!gate_driver_.is_ready()) {
         disarm_with_error(ERROR_DRV_FAULT);
         return false;
     }
+    */
     if (!motor_thermistor_.do_checks()) {
         disarm_with_error(ERROR_MOTOR_THERMISTOR_OVER_TEMP);
         return false;
@@ -613,10 +622,13 @@ void Motor::current_meas_cb(uint32_t timestamp, std::optional<Iph_ABC_t> current
         current_meas_ = {0.0f, 0.0f, 0.0f};
         armed_state_ += 1;
     } else if (current.has_value() && dc_calib_valid) {
+        // 75100
         current_meas_ = {
             current->phA - DC_calib_.phA,
-            current->phB - DC_calib_.phB,
-            current->phC - DC_calib_.phC
+            // current->phB - DC_calib_.phB,
+            // current->phC - DC_calib_.phC
+            -current->phB + DC_calib_.phB,
+            -current->phC + DC_calib_.phC
         };
     } else {
         current_meas_ = std::nullopt;

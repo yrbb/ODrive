@@ -263,11 +263,12 @@ PwmInput pwm0_input{&htim5, {1, 2, 3, 4}};
 extern USBD_HandleTypeDef hUsbDeviceFS;
 USBD_HandleTypeDef& usb_dev_handle = hUsbDeviceFS;
 
-bool check_board_version(const uint8_t* otp_ptr) {
-    return (otp_ptr[3] == HW_VERSION_MAJOR) &&
-           (otp_ptr[4] == HW_VERSION_MINOR) &&
-           (otp_ptr[5] == HW_VERSION_VOLTAGE);
-}
+// 75100
+// bool check_board_version(const uint8_t* otp_ptr) {
+//     return (otp_ptr[3] == HW_VERSION_MAJOR) &&
+//            (otp_ptr[4] == HW_VERSION_MINOR) &&
+//            (otp_ptr[5] == HW_VERSION_VOLTAGE);
+// }
 
 void system_init() {
     // Reset of all peripherals, Initializes the Flash interface and the Systick.
@@ -284,9 +285,10 @@ void system_init() {
 
     // Ensure that the board version for which this firmware is compiled matches
     // the board we're running on.
-    if (!check_board_version(otp_ptr)) {
-        for (;;);
-    }
+    // 75100
+    // if (!check_board_version(otp_ptr)) {
+    //     for (;;);
+    // }
 }
 
 bool board_init() {
@@ -431,7 +433,9 @@ static bool fetch_and_reset_adcs(
         std::optional<float> phB = motors[0].phase_current_from_adcval(ADC2->JDR1);
         std::optional<float> phC = motors[0].phase_current_from_adcval(ADC3->JDR1);
         if (phB.has_value() && phC.has_value()) {
-            *current0 = {-*phB - *phC, *phB, *phC};
+            // 75100
+            //*current0 = {-*phB - *phC, *phB, *phC};
+            *current0 = {+*phB + *phC, *phB, *phC};
         }
     }
 
@@ -439,7 +443,9 @@ static bool fetch_and_reset_adcs(
         std::optional<float> phB = motors[1].phase_current_from_adcval(ADC2->DR);
         std::optional<float> phC = motors[1].phase_current_from_adcval(ADC3->DR);
         if (phB.has_value() && phC.has_value()) {
-            *current1 = {-*phB - *phC, *phB, *phC};
+            // 75100
+            //*current1 = {-*phB - *phC, *phB, *phC};
+            *current1 = {+*phB + *phC, *phB, *phC};
         }
     }
     

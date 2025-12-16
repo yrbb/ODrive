@@ -466,8 +466,13 @@ void Axis::run_state_machine_loop() {
                     task_chain_[pos++] = AXIS_STATE_ENCODER_OFFSET_CALIBRATION;
                 if (config_.startup_homing)
                     task_chain_[pos++] = AXIS_STATE_HOMING;
-                if (config_.startup_closed_loop_control)
+                // 75100
+                // if (config_.startup_closed_loop_control)
+                //     task_chain_[pos++] = AXIS_STATE_CLOSED_LOOP_CONTROL;
+                if (config_.startup_closed_loop_control){
+                    osDelay(5);
                     task_chain_[pos++] = AXIS_STATE_CLOSED_LOOP_CONTROL;
+                }
                 task_chain_[pos++] = AXIS_STATE_IDLE;
             } else if (requested_state_ == AXIS_STATE_FULL_CALIBRATION_SEQUENCE) {
                 task_chain_[pos++] = AXIS_STATE_MOTOR_CALIBRATION;

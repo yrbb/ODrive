@@ -25,7 +25,9 @@
 #if HW_VERSION_MINOR <= 3
 #define SHUNT_RESISTANCE (675e-6f)
 #else
-#define SHUNT_RESISTANCE (500e-6f)
+// 75100
+#define SHUNT_RESISTANCE (0.0015f)
+// #define SHUNT_RESISTANCE (500e-6f)
 #endif
 
 #define AXIS_COUNT (2)

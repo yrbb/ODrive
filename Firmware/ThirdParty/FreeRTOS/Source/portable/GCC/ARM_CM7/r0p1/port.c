@@ -326,14 +326,14 @@ BaseType_t xPortStartScheduler( void )
 		}
 		#endif
 
-		#ifdef configPRIO_BITS
-		{
-			/* Check the FreeRTOS configuration that defines the number of
-			priority bits matches the number of priority bits actually queried
-			from the hardware. */
-			configASSERT( ( portMAX_PRIGROUP_BITS - ulMaxPRIGROUPValue ) == configPRIO_BITS );
-		}
-		#endif
+	#ifdef configPRIO_BITS
+	{
+		/* Check the FreeRTOS configuration that defines the number of
+		priority bits matches the number of priority bits actually queried
+		from the hardware. */
+		configASSERT( ( portMAX_PRIGROUP_BITS - ulMaxPRIGROUPValue ) == configPRIO_BITS );
+	}
+	#endif
 
 		/* Shift the priority group value back to its position within the AIRCR
 		register. */

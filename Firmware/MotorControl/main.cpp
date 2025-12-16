@@ -298,9 +298,9 @@ void vApplicationIdleHook(void) {
  * It should finish as quickly as possible.
  */
 void ODrive::do_fast_checks() {
-    if (!(vbus_voltage >= config_.dc_bus_undervoltage_trip_level))
+    if (vbus_voltage < config_.dc_bus_undervoltage_trip_level)
         disarm_with_error(ERROR_DC_BUS_UNDER_VOLTAGE);
-    if (!(vbus_voltage <= config_.dc_bus_overvoltage_trip_level))
+    if (vbus_voltage > config_.dc_bus_overvoltage_trip_level)
         disarm_with_error(ERROR_DC_BUS_OVER_VOLTAGE);
 }
 

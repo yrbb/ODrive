@@ -138,7 +138,9 @@ private:
         kStateUninitialized,
         kStateStartupChecks,
         kStateReady,
-    } state_ = kStateUninitialized;
+    // 75100
+    //} state_ = kStateUninitialized;
+    } state_ = kStateReady;
 };
 
 
