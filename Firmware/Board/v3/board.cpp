@@ -433,9 +433,7 @@ static bool fetch_and_reset_adcs(
         std::optional<float> phB = motors[0].phase_current_from_adcval(ADC2->JDR1);
         std::optional<float> phC = motors[0].phase_current_from_adcval(ADC3->JDR1);
         if (phB.has_value() && phC.has_value()) {
-            // 75100
-            //*current0 = {-*phB - *phC, *phB, *phC};
-            *current0 = {+*phB + *phC, *phB, *phC};
+            *current0 = {-*phB - *phC, *phB, *phC};
         }
     }
 
@@ -443,9 +441,7 @@ static bool fetch_and_reset_adcs(
         std::optional<float> phB = motors[1].phase_current_from_adcval(ADC2->DR);
         std::optional<float> phC = motors[1].phase_current_from_adcval(ADC3->DR);
         if (phB.has_value() && phC.has_value()) {
-            // 75100
-            //*current1 = {-*phB - *phC, *phB, *phC};
-            *current1 = {+*phB + *phC, *phB, *phC};
+            *current1 = {-*phB - *phC, *phB, *phC};
         }
     }
     

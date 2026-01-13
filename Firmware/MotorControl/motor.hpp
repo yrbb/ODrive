@@ -29,7 +29,7 @@ public:
         float current_lim_margin = 8.0f;    // Maximum violation of current_lim
         float torque_lim = std::numeric_limits<float>::infinity();           //[Nm]. 
         // Value used to compute shunt amplifier gains
-        float requested_current_range = 60.0f; // [A]
+        float requested_current_range = 60.0f;      //  [A]1mΩ采样电阻对应60A，0.5mΩ采样电阻对应120A
         float current_control_bandwidth = 1000.0f;  // [rad/s]
         float inverter_temp_limit_lower = 100;
         float inverter_temp_limit_upper = 120;
@@ -121,7 +121,7 @@ public:
     float I_bus_ = 0.0f; // this motors contribution to the bus current
     // 75100
     // float phase_current_rev_gain_ = 0.0f; // Reverse gain for ADC to Amps (to be set by DRV8301_setup)
-    float phase_current_rev_gain_ = 1.0f / 6.0f; // Reverse gain for ADC to Amps (to be set by DRV8301_setup)
+    float phase_current_rev_gain_ = 1.0f / 20.0f;  // Reverse gain for ADC to Amps (to be set by DRV8301_setup)
     FieldOrientedController current_control_;
     float effective_current_lim_ = 10.0f; // [A]
     float max_allowed_current_ = 0.0f; // [A] set in setup()

@@ -622,13 +622,10 @@ void Motor::current_meas_cb(uint32_t timestamp, std::optional<Iph_ABC_t> current
         current_meas_ = {0.0f, 0.0f, 0.0f};
         armed_state_ += 1;
     } else if (current.has_value() && dc_calib_valid) {
-        // 75100
         current_meas_ = {
             current->phA - DC_calib_.phA,
-            // current->phB - DC_calib_.phB,
-            // current->phC - DC_calib_.phC
-            -current->phB + DC_calib_.phB,
-            -current->phC + DC_calib_.phC
+            current->phB - DC_calib_.phB,
+            current->phC - DC_calib_.phC
         };
     } else {
         current_meas_ = std::nullopt;

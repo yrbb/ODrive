@@ -1,6 +1,6 @@
 /*
-* @brief Contains board specific configuration for ODrive v3.x
-*/
+ * @brief Contains board specific configuration for ODrive v3.x
+ */
 
 #ifndef __BOARD_CONFIG_H
 #define __BOARD_CONFIG_H
@@ -26,7 +26,7 @@
 #define SHUNT_RESISTANCE (675e-6f)
 #else
 // 75100
-#define SHUNT_RESISTANCE (0.0015f)
+#define SHUNT_RESISTANCE (1000e-6f)
 // #define SHUNT_RESISTANCE (500e-6f)
 #endif
 
@@ -71,8 +71,9 @@
 
 // Run control loop at the same frequency as the current measurements.
 #define CONTROL_TIMER_PERIOD_TICKS  (2 * TIM_1_8_PERIOD_CLOCKS * (TIM_1_8_RCR + 1))
-
-#define TIM1_INIT_COUNT (TIM_1_8_PERIOD_CLOCKS / 2 - 1 * 128) // TODO: explain why this offset
+// 75100 相位差
+#define TIM1_INIT_COUNT (TIM_1_8_PERIOD_CLOCKS / 2 - 1 * 512)
+// #define TIM1_INIT_COUNT (TIM_1_8_PERIOD_CLOCKS / 2 - 1 * 128) // TODO: explain why this offset
 
 // The delta from the control loop timestamp to the current sense timestamp is
 // exactly 0 for M0 and TIM1_INIT_COUNT for M1.
@@ -120,7 +121,9 @@ static const float current_meas_period = CURRENT_MEAS_PERIOD;
 static const int current_meas_hz = CURRENT_MEAS_HZ;
 
 #if HW_VERSION_VOLTAGE >= 48
-#define VBUS_S_DIVIDER_RATIO 19.0f
+// 75100
+#define VBUS_S_DIVIDER_RATIO 18.73f  // 39k&2.2k (39+2.2)/2.2 = 18.727
+// #define VBUS_S_DIVIDER_RATIO 19.0f
 #elif HW_VERSION_VOLTAGE == 24
 #define VBUS_S_DIVIDER_RATIO 11.0f
 #else
