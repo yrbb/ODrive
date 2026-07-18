@@ -131,6 +131,9 @@ void CANSimple::do_command(Axis& axis, const can_Message_t& msg) {
         case MSG_SET_INPUT_TORQUE:
             set_input_torque_callback(axis, msg);
             break;
+        case MSG_SET_CONTROLLER_MODES:
+            set_controller_modes_callback(axis, msg);
+            break;
         case MSG_SET_LIMITS:
             set_limits_callback(axis, msg);
             break;
@@ -454,9 +457,12 @@ void CANSimple::set_params_callback(const Axis& axis, const can_Message_t& msg) 
     float value = can_getSignal<float>(msg, 32, 32, true);
 
     char name[128];
-    std::snprintf(name, sizeof(name), it->second.c_str(), (uint8_t)axis.config_.can.node_id);
+    int name_len = std::snprintf(name, sizeof(name), it->second.c_str(), (uint8_t)axis.config_.can.node_id);
+    if (name_len <= 0 || name_len >= static_cast<int>(sizeof(name))) {
+        return;
+    }
 
-    Introspectable property = root_obj.get_child(name, sizeof(name));
+    Introspectable property = root_obj.get_child(name, static_cast<size_t>(name_len));
     const FloatSettableTypeInfo* type_info = dynamic_cast<const FloatSettableTypeInfo*>(property.get_type_info());
     if (type_info) {
         type_info->set_float(property, value);
@@ -469,7 +475,7 @@ bool CANSimple::get_params_callback(const Axis& axis, const can_Message_t& msg) 
     if (it == keyMap.end()) {
         return false;
     }
-        
+
     can_Message_t txmsg;
     txmsg.id = axis.config_.can.node_id << NUM_CMD_ID_BITS;
     txmsg.id += MSG_GET_PARAMS;
@@ -477,19 +483,26 @@ bool CANSimple::get_params_callback(const Axis& axis, const can_Message_t& msg) 
     txmsg.len = 8;
 
     char name[128];
-    std::snprintf(name, sizeof(name), it->second.c_str(), (uint8_t)axis.config_.can.node_id);
+    int name_len = std::snprintf(name, sizeof(name), it->second.c_str(), (uint8_t)axis.config_.can.node_id);
+    if (name_len <= 0 || name_len >= static_cast<int>(sizeof(name))) {
+        return false;
+    }
 
-    Introspectable property = root_obj.get_child(name, sizeof(name));
+    Introspectable property = root_obj.get_child(name, static_cast<size_t>(name_len));
     const StringConvertibleTypeInfo* type_info = dynamic_cast<const StringConvertibleTypeInfo*>(property.get_type_info());
     if (!type_info) {
         return false;
     }
 
-    char response[10];
-    type_info->get_string(property, response, sizeof(response));
+    char response[32] = {0};
+    type_info->get_string(property, response, sizeof(response) - 1);
+    response[sizeof(response) - 1] = '\0';
 
-    float val = std::stof(response);
-    
+    float val = 0.0f;
+    if (std::sscanf(response, "%f", &val) != 1) {
+        return false;
+    }
+
     can_setSignal<uint8_t>(txmsg, paramId, 0, 8, true);
     can_setSignal<float>(txmsg, val, 8, 32, true);
     return canbus_->send_message(txmsg);
