@@ -25,9 +25,8 @@
 #if HW_VERSION_MINOR <= 3
 #define SHUNT_RESISTANCE (675e-6f)
 #else
-// 75100
-#define SHUNT_RESISTANCE (1000e-6f)
-// #define SHUNT_RESISTANCE (500e-6f)
+// 75100-EG3113 power stage: INA240A1 (20 V/V) with a 0.3 mOhm shunt.
+#define SHUNT_RESISTANCE (300e-6f)
 #endif
 
 #define AXIS_COUNT (2)
@@ -86,6 +85,8 @@
 #include <MotorControl/pwm_input.hpp>
 #include <MotorControl/thermistor.hpp>
 
+// EG3113 and INA240A1 have no SPI interface. Keep the legacy types as inert
+// adapters for the existing Motor constructor; setup and checks are bypassed.
 using TGateDriver = Drv8301;
 using TOpAmp = Drv8301;
 
@@ -130,8 +131,7 @@ static const int current_meas_hz = CURRENT_MEAS_HZ;
 #error "unknown board voltage"
 #endif
 
-// Linear range of the DRV8301 opamp output: 0.3V...5.7V. We set the upper limit
-// to 3.0V so that it's symmetric around the center point of 1.65V.
+// Keep current-sense fault thresholds symmetric around the 1.65 V midpoint.
 #define CURRENT_SENSE_MIN_VOLT  0.3f
 #define CURRENT_SENSE_MAX_VOLT  3.0f
 

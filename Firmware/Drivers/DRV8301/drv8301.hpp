@@ -138,7 +138,7 @@ private:
         kStateUninitialized,
         kStateStartupChecks,
         kStateReady,
-    // 75100
+    // 75100-EG3113: keep the legacy interface ready; EG3113 has no SPI status.
     //} state_ = kStateUninitialized;
     } state_ = kStateReady;
 };

@@ -319,7 +319,7 @@ bool Motor::setup() {
     constexpr float max_output_swing = 1.35f; // [V] out of amplifier
     float max_unity_gain_current = kMargin * max_output_swing * shunt_conductance_; // [A]
     
-    // 75100 注释
+    // 75100-EG3113 uses an external fixed-gain INA240A1.
     /*
     float requested_gain = max_unity_gain_current / config_.requested_current_range; // [V/V]
     
@@ -336,7 +336,7 @@ bool Motor::setup() {
 
     max_dc_calib_ = 0.1f * max_allowed_current_;
     
-    // 75100
+    // EG3113 has no SPI initialization interface.
     // if (!gate_driver_.init())
     //     return false;
 
@@ -351,7 +351,7 @@ void Motor::disarm_with_error(Motor::Error error){
 }
 
 bool Motor::do_checks(uint32_t timestamp) {
-    // 75100 注释
+    // EG3113 has no SPI status interface.
     /*
     gate_driver_.do_checks();
 

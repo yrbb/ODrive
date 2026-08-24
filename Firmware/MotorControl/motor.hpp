@@ -29,7 +29,7 @@ public:
         float current_lim_margin = 8.0f;    // Maximum violation of current_lim
         float torque_lim = std::numeric_limits<float>::infinity();           //[Nm]. 
         // Value used to compute shunt amplifier gains
-        float requested_current_range = 60.0f;      //  [A]1mΩ采样电阻对应60A，0.5mΩ采样电阻对应120A
+        float requested_current_range = 60.0f;      // [A] Unused with the fixed external current-sense amplifier.
         float current_control_bandwidth = 1000.0f;  // [rad/s]
         float inverter_temp_limit_lower = 100;
         float inverter_temp_limit_upper = 120;
@@ -119,9 +119,8 @@ public:
     Iph_ABC_t DC_calib_ = {0.0f, 0.0f, 0.0f};
     float dc_calib_running_since_ = 0.0f; // current sensor calibration needs some time to settle
     float I_bus_ = 0.0f; // this motors contribution to the bus current
-    // 75100
-    // float phase_current_rev_gain_ = 0.0f; // Reverse gain for ADC to Amps (to be set by DRV8301_setup)
-    float phase_current_rev_gain_ = 3.0f / 18.0f;  // Reverse gain for ADC to Amps (to be set by DRV8301_setup)
+    // INA240A1 has a fixed gain, so no DRV8301 gain setup is required.
+    float phase_current_rev_gain_ = 1.0f / 20.0f;
     FieldOrientedController current_control_;
     float effective_current_lim_ = 10.0f; // [A]
     float max_allowed_current_ = 0.0f; // [A] set in setup()
