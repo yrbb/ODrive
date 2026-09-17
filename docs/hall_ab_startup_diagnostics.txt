@@ -1,0 +1,34 @@
+# 上电故障诊断：逐行执行并保留完整返回值，不进行校准、不进入闭环。
+# 先接通 28 V 主电源并等待至少 5 秒，记录电源显示 CV 还是 CC。
+# 第一步：读取原始错误、母线电压和两轴板载 FET 温度。
+
+dev0.system_stats.fully_booted
+dev0.axis0.current_state
+dev0.axis1.current_state
+dev0.vbus_voltage
+dev0.config.dc_bus_undervoltage_trip_level
+dev0.error
+dev0.axis0.motor.error
+dev0.axis1.motor.error
+dev0.axis0.motor.fet_thermistor.temperature
+dev0.axis1.motor.fet_thermistor.temperature
+dev0.axis0.motor.fet_thermistor.config.temp_limit_upper
+dev0.axis1.motor.fet_thermistor.config.temp_limit_upper
+
+# 第二步：仅在两轴 current_state 均为 1（IDLE）、上述结果已记录后清错一次。
+# 不反复清错，不更改欠压/过流/过温保护，不保存或重启。
+
+dev0.clear_errors()
+
+# 等待 2 秒后，仍保持 IDLE，再读取以下值。
+
+dev0.error
+dev0.axis0.motor.error
+dev0.axis1.motor.error
+dev0.vbus_voltage
+dev0.axis0.motor.fet_thermistor.temperature
+dev0.axis1.motor.fet_thermistor.temperature
+
+# 将两步输出及电源 CV/CC 状态一起反馈。
+# 当前固件原始错误位：欠压 2；电机过流 4096；FET 过温 262144；系统联动 16777216。
+# 若三个电机错误同时存在，motor.error 应为 17043456（0x01041000）。

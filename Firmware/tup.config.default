@@ -1,4 +1,5 @@
 # Copy this file to tup.config and adapt it to your needs
+# Hall+AB is disabled unless CONFIG_HALL_AB_M0_TEST=true (see tup.config.hall_ab).
 # make sure this fits your board
 #CONFIG_BOARD_VERSION=v3.6-56V
 CONFIG_DEBUG=false

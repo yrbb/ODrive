@@ -56,6 +56,11 @@
 /* USER CODE BEGIN Includes */
 #include "stm32f4xx_hal.h"
 
+// Enabled explicitly by the dedicated bench build configuration.
+#ifndef HALL_AB_M0_TEST
+#define HALL_AB_M0_TEST 0
+#endif
+
 #if HW_VERSION_MAJOR == 3 && HW_VERSION_MINOR == 1 \
 ||  HW_VERSION_MAJOR == 3 && HW_VERSION_MINOR == 2
 #include "prev_board_ver/main_V3_2.h"

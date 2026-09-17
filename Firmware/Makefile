@@ -9,6 +9,12 @@ PROGRAMMER_CMD=$(if $(value PROGRAMMER),-c 'hla_serial $(PROGRAMMER)',)
 
 include tup.config # source build configuration to get CONFIG_BOARD_VERSION
 
+ifeq ($(CONFIG_HALL_AB_M0_TEST),true)
+  INTERFACE_DEFINITION := autogen/hall_ab-interface.yaml
+else
+  INTERFACE_DEFINITION := odrive-interface.yaml
+endif
+
 ifeq ($(shell python -c "import sys; print(sys.version_info.major)"), 3)
 	PY_CMD := python -B
 else
@@ -31,8 +37,8 @@ all:
 	@mkdir -p autogen
 	@$(PY_CMD) ../tools/odrive/version.py --output autogen/version.c
 	@tup --quiet -no-environ-check
-	@$(PY_CMD) interface_generator_stub.py --definitions odrive-interface.yaml --template ../tools/enums_template.j2 --output ../tools/odrive/enums.py
-	@$(PY_CMD) interface_generator_stub.py --definitions odrive-interface.yaml --template ../tools/arduino_enums_template.j2 --output ../Arduino/ODriveArduino/ODriveEnums.h
+	@$(PY_CMD) interface_generator_stub.py --definitions $(INTERFACE_DEFINITION) --template ../tools/enums_template.j2 --output ../tools/odrive/enums.py
+	@$(PY_CMD) interface_generator_stub.py --definitions $(INTERFACE_DEFINITION) --template ../tools/arduino_enums_template.j2 --output ../Arduino/ODriveArduino/ODriveEnums.h
 	@cd ../tools/ && $(PY_CMD) create_can_dbc.py
 
 # Copy libfibre files to odrivetool if they were built

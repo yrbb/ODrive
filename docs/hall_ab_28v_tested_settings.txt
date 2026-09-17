@@ -1,0 +1,47 @@
+# M0 / axis0 台架参数增量；已有标定时使用，不是首次校准配置。
+# 2026-09-15 按用户指定 +80/-5 A 母线门限完成双向 2 turn/s 短测。
+# 力矩模式完成双向 0.5/1/2/4/8 N.m 指令短测，限速 0.3 turn/s；高档受限速器削减，不是实测轴端力矩。
+# 3 turn/s 未通过：约 2.05-2.24 turn/s 触发相电流保护；详见实测报告。
+# 20 极对、MT6835 16384 CPR、28 V 空载、INA240A1 固定增益。
+# 两轴 IDLE、转子停止后执行；不改变已保存的 R/L 与 Hall/AB 标定。
+# 同一参数增量已留在设备 RAM；未保存到 NVM，断电后需重新应用。
+# 用户最新指定 dc_max_positive_current=80、dc_max_negative_current=-5。
+# 制动电阻仍不可用：该门限不是耗散能力，也不是电源持续吸收 5 A 的验证。
+# 保守日常台架速度限制设为 0.5 turn/s；更高速度的逐档结果见实测报告。
+
+dev0.axis0.requested_state = AXIS_STATE_IDLE
+dev0.axis1.requested_state = AXIS_STATE_IDLE
+dev0.axis0.controller.input_vel = 0
+dev0.axis0.controller.input_torque = 0
+dev0.axis0.controller.vel_integrator_torque = 0
+
+dev0.config.enable_brake_resistor = False
+dev0.config.dc_bus_undervoltage_trip_level = 26
+dev0.config.dc_bus_overvoltage_trip_level = 30
+dev0.config.dc_max_positive_current = 80
+dev0.config.dc_max_negative_current = -5
+
+dev0.axis0.motor.config.current_lim = 5
+dev0.axis0.motor.config.current_lim_margin = 3
+dev0.axis0.motor.config.current_control_bandwidth = 100
+
+dev0.axis0.controller.config.control_mode = CONTROL_MODE_VELOCITY_CONTROL
+dev0.axis0.controller.config.input_mode = INPUT_MODE_VEL_RAMP
+dev0.axis0.controller.config.vel_gain = 40
+dev0.axis0.controller.config.vel_integrator_gain = 5
+dev0.axis0.controller.config.vel_integrator_limit = 0.5
+dev0.axis0.controller.config.vel_limit = 0.5
+dev0.axis0.controller.config.vel_limit_tolerance = 1.2
+dev0.axis0.controller.config.vel_ramp_rate = 0.25
+dev0.axis0.controller.config.inertia = 0
+dev0.axis0.controller.config.enable_vel_limit = True
+dev0.axis0.controller.config.enable_overspeed_error = True
+dev0.axis0.controller.config.enable_torque_mode_vel_limit = True
+
+dev0.axis0.config.startup_closed_loop_control = False
+dev0.axis1.config.startup_closed_loop_control = False
+
+# 本轮自动测试另有 0.5 s watchdog，并由测试程序连续喂狗；主机还有电压、速度、位移检查。
+# 此增量不自动使能电机，不设置无喂狗主机的 watchdog，不包含 save_configuration()。
+# 最小速度档仍有偏差/波动，速度环尚未做精度调优。
+# 已有标定时不要再次执行首次校准文件中的 pre_calibrated=False 等清标定配置。

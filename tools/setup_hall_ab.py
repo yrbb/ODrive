@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""M0 Hall+AB bench calibration; running this script WILL rotate the motor.
+
+See docs/hall_ab_m0.md. Use this checkout's odrive package and hall_ab firmware.
+No hardware is accessed on import or --help.
+"""
+import argparse
+import math
+import threading
+import time
+
+
+def positive(value):
+    value = float(value)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("must be finite and positive")
+    return value
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--serial", help="ODrive serial number (required if multiple boards are attached)")
+    parser.add_argument("--cpr", type=int, required=True,
+                        help="quadrature COUNTS per mechanical revolution, after x4; confirmed MT6835 setup: 16384 (do not multiply again)")
+    parser.add_argument("--pole-pairs", type=int, default=20)
+    parser.add_argument("--calibration-current", type=positive, required=True, help="A; explicitly chosen for your bench")
+    parser.add_argument("--current-limit", type=positive, required=True, help="A; at least calibration current")
+    parser.add_argument("--resistance-calib-max-voltage", type=positive, required=True, help="V; motor resistance test limit")
+    parser.add_argument("--current-control-bandwidth", type=positive,
+                        help="rad/s; omitted keeps the device's current setting")
+    parser.add_argument("--hall-calib-max-error", type=positive,
+                        help="electrical rad, below 0.5; omitted keeps the device's calibration tolerance")
+    parser.add_argument("--bus-min", type=positive, required=True, help="DC undervoltage trip, V")
+    parser.add_argument("--bus-max", type=positive, required=True, help="DC overvoltage trip, V")
+    parser.add_argument("--regen-current", type=float, default=0.0, help="allowed current INTO supply, A; default 0 (no brake resistor)")
+    parser.add_argument("--timeout", type=positive, default=240.0, help="calibration timeout, seconds")
+    args = parser.parse_args()
+    if args.cpr <= 0 or args.pole_pairs <= 0:
+        parser.error("CPR and pole pairs must be positive")
+    if args.current_limit < args.calibration_current:
+        parser.error("current limit must be at least calibration current")
+    if args.bus_min >= args.bus_max:
+        parser.error("bus-min must be below bus-max")
+    if args.hall_calib_max_error is not None and args.hall_calib_max_error >= 0.5:
+        parser.error("hall-calib-max-error must be below 0.5 electrical rad")
+    if not math.isfinite(args.regen_current) or args.regen_current < 0:
+        parser.error("regen-current must be finite and nonnegative")
+    return args
+
+
+def wait_until(predicate, timeout, description):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise TimeoutError(description)
+        time.sleep(0.05)
+
+
+def verify_readback(device, expected):
+    """A reboot is not proof of an NVM commit: verify before energizing."""
+    for path, wanted in expected.items():
+        value = device
+        try:
+            for part in path.split("."):
+                value = getattr(value, part)
+        except AttributeError as exc:
+            raise RuntimeError("Missing configuration readback: " + path) from exc
+        matches = (math.isclose(value, wanted, rel_tol=1e-5, abs_tol=1e-6)
+                   if isinstance(wanted, float) else value == wanted)
+        if not matches:
+            raise RuntimeError("Configuration was not restored: {} expected {!r}, got {!r}".format(path, wanted, value))
+
+
+def run(args):
+    import odrive
+    import fibre
+    from odrive import enums as e
+    from odrive.utils import dump_errors, get_serial_number_str_sync
+
+    def connect(serial):
+        # The legacy find_any timeout implementation is unreliable. Bound
+        # discovery with its supported cancellation event instead.
+        cancellation = fibre.Event()
+        timer = threading.Timer(30.0, cancellation.set)
+        timer.start()
+        try:
+            while not cancellation.is_set():
+                device = odrive.find_any(serial_number=serial, cancellation_token=cancellation)
+                if device is None:
+                    break
+                try:
+                    # USB is initialized before encoder setup and axis threads.
+                    # Enumeration alone does not mean configuration is safe yet.
+                    # uptime is published only after fully_booted becomes true
+                    # in this firmware. The internal flag itself is not exported.
+                    wait_until(lambda: device.system_stats.uptime > 0, 5, "Firmware boot did not complete")
+                    return device
+                except fibre.ObjectLostError:
+                    # Discovery may briefly still contain the old rebooted object.
+                    time.sleep(0.05)
+            raise TimeoutError("ODrive discovery timed out")
+        finally:
+            timer.cancel()
+
+    device = connect(args.serial.upper() if args.serial else None)
+    serial = get_serial_number_str_sync(device)
+    if serial == "[unknown serial number]":
+        raise RuntimeError("Cannot safely reconnect without the board serial number")
+    print("Board {}: M0 bench calibration WILL rotate in both directions.".format(serial), flush=True)
+
+    def errors():
+        axis = device.axis0
+        if device.error or axis.error or axis.motor.error or axis.encoder.error or axis.controller.error:
+            dump_errors(device)
+            raise RuntimeError("Board reported an error; calibration was not saved as valid")
+
+    def save_and_reconnect(expected, edges=None):
+        nonlocal device
+        old_device = device
+        try:
+            if not old_device.save_configuration():
+                raise RuntimeError("save_configuration failed")
+        except fibre.ObjectLostError:
+            pass  # Saving intentionally reboots this firmware.
+
+        def disconnected():
+            try:
+                _ = old_device.vbus_voltage
+                return False
+            except fibre.ObjectLostError:
+                return True
+
+        wait_until(disconnected, 10, "Board did not reboot after saving")
+        device = connect(serial)
+        wait_until(lambda: all(axis.current_state == e.AXIS_STATE_IDLE
+                              for axis in (device.axis0, device.axis1)), 5, "Reboot did not enter IDLE")
+        verify_readback(device, expected)
+        if edges is not None:
+            for edge, forward, reverse in edges:
+                for direction, wanted in ((False, forward), (True, reverse)):
+                    value = device.axis0.encoder.get_hall_ab_edge(edge, direction)
+                    if not math.isclose(value, wanted, rel_tol=1e-5, abs_tol=1e-6):
+                        raise RuntimeError("Hall edge table was not restored from NVM")
+
+    try:
+        # Attribute check deliberately fails before changing an older firmware.
+        _ = device.axis0.encoder.hall_ab_calibrated
+        for axis in (device.axis0, device.axis1):
+            axis.requested_state = e.AXIS_STATE_IDLE
+        wait_until(lambda: all(axis.current_state == e.AXIS_STATE_IDLE
+                              for axis in (device.axis0, device.axis1)), 5, "Could not enter IDLE")
+        if not args.bus_min < device.vbus_voltage < args.bus_max:
+            raise RuntimeError("Measured bus voltage is outside the selected trip limits")
+        device.clear_errors()
+        device.config.enable_brake_resistor = False
+        device.config.dc_bus_undervoltage_trip_level = args.bus_min
+        device.config.dc_bus_overvoltage_trip_level = args.bus_max
+        device.config.dc_max_negative_current = -args.regen_current
+        axis = device.axis0
+        axis.config.enable_watchdog = False  # No host heartbeat while rebooting in IDLE.
+        axis.config.enable_step_dir = False
+        axis.config.enable_sensorless_mode = False
+        for name in ("startup_motor_calibration", "startup_encoder_index_search",
+                     "startup_encoder_offset_calibration", "startup_homing", "startup_closed_loop_control"):
+            setattr(axis.config, name, False)
+        axis.controller.config.load_encoder_axis = 0
+        axis.motor.config.pre_calibrated = False
+        axis.encoder.config.pre_calibrated = False
+        axis.encoder.config.mode = e.ENCODER_MODE_HALL_AB
+        axis.encoder.config.cpr = args.cpr
+        axis.encoder.config.use_index = False
+        axis.encoder.config.hall_polarity_calibrated = False
+        axis.encoder.config.calib_scan_omega = 4.0 * math.pi
+        # Use the original offset scan's existing parameter, not a new scan algorithm.
+        axis.encoder.config.calib_scan_distance = max(16.0 * math.pi, 4.0 * math.pi * args.pole_pairs)
+        axis.encoder.config.calib_range = 0.02
+        if args.hall_calib_max_error is not None:
+            axis.encoder.config.hall_ab_calib_max_error = args.hall_calib_max_error
+        axis.encoder.config.hall_ab_max_error = 0.9
+        axis.encoder.config.hall_ab_correction_rate = 1.0
+        axis.config.calibration_lockin.ramp_time = 1.0
+        axis.config.calibration_lockin.ramp_distance = math.pi
+        axis.config.calibration_lockin.accel = 20.0
+        axis.motor.config.motor_type = e.MOTOR_TYPE_HIGH_CURRENT
+        axis.motor.config.pole_pairs = args.pole_pairs
+        axis.motor.config.calibration_current = args.calibration_current
+        axis.motor.config.current_lim = args.current_limit
+        axis.motor.config.resistance_calib_max_voltage = args.resistance_calib_max_voltage
+        if args.current_control_bandwidth is not None:
+            axis.motor.config.current_control_bandwidth = args.current_control_bandwidth
+        expected = {
+            "config.enable_brake_resistor": False,
+            "config.dc_bus_undervoltage_trip_level": args.bus_min,
+            "config.dc_bus_overvoltage_trip_level": args.bus_max,
+            "config.dc_max_negative_current": -args.regen_current,
+            "axis0.config.enable_step_dir": False,
+            "axis0.config.enable_sensorless_mode": False,
+            "axis0.controller.config.load_encoder_axis": 0,
+            "axis0.encoder.config.mode": e.ENCODER_MODE_HALL_AB,
+            "axis0.encoder.config.cpr": args.cpr,
+            "axis0.encoder.config.use_index": False,
+            "axis0.encoder.config.pre_calibrated": False,
+            "axis0.encoder.config.calib_scan_omega": 4.0 * math.pi,
+            "axis0.encoder.config.calib_scan_distance": max(16.0 * math.pi, 4.0 * math.pi * args.pole_pairs),
+            "axis0.encoder.config.calib_range": 0.02,
+            "axis0.encoder.config.hall_ab_calib_max_error": axis.encoder.config.hall_ab_calib_max_error,
+            "axis0.encoder.config.hall_ab_max_error": 0.9,
+            "axis0.encoder.config.hall_ab_correction_rate": 1.0,
+            "axis0.motor.config.motor_type": e.MOTOR_TYPE_HIGH_CURRENT,
+            "axis0.motor.config.pole_pairs": args.pole_pairs,
+            "axis0.motor.config.pre_calibrated": False,
+            "axis0.motor.config.calibration_current": args.calibration_current,
+            "axis0.motor.config.current_lim": args.current_limit,
+            "axis0.motor.config.resistance_calib_max_voltage": args.resistance_calib_max_voltage,
+            "axis0.motor.config.current_control_bandwidth": axis.motor.config.current_control_bandwidth,
+        }
+        # Encoder mode and hardware setup are latched at boot.
+        save_and_reconnect(expected)
+        errors()
+        axis = device.axis0
+        axis.config.watchdog_timeout = 2.0
+        axis.watchdog_feed()
+        axis.config.enable_watchdog = True
+        print("Running motor -> Hall polarity -> AB offset -> bidirectional Hall edge calibration...", flush=True)
+        # Preserve the firmware's stable FULL_CALIBRATION_SEQUENCE task chain.
+        # The host sequences existing states and stops on failure at every stage.
+        deadline = time.monotonic() + args.timeout
+        for state in (e.AXIS_STATE_MOTOR_CALIBRATION,
+                      e.AXIS_STATE_ENCODER_HALL_POLARITY_CALIBRATION,
+                      e.AXIS_STATE_ENCODER_OFFSET_CALIBRATION,
+                      e.AXIS_STATE_ENCODER_HALL_PHASE_CALIBRATION):
+            errors()
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Calibration timed out")
+            axis.watchdog_feed()
+            axis.requested_state = state
+
+            def started():
+                axis.watchdog_feed()
+                errors()
+                return axis.current_state == state
+
+            wait_until(started, min(5, max(0, deadline - time.monotonic())), "Calibration did not start")
+
+            def finished():
+                axis.watchdog_feed()
+                errors()
+                return axis.current_state == e.AXIS_STATE_IDLE
+
+            wait_until(finished, max(0, deadline - time.monotonic()), "Calibration timed out")
+            errors()
+            # The original state machine also returns to IDLE when a routine
+            # returns false without setting an error (for example cancellation).
+            # Require this stage's result before commanding any further motion.
+            if state == e.AXIS_STATE_MOTOR_CALIBRATION and not axis.motor.is_calibrated:
+                raise RuntimeError("Motor calibration stopped without a valid result")
+            if (state == e.AXIS_STATE_ENCODER_HALL_POLARITY_CALIBRATION
+                    and not axis.encoder.config.hall_polarity_calibrated):
+                raise RuntimeError("Hall polarity calibration stopped without a valid result")
+            if (state == e.AXIS_STATE_ENCODER_OFFSET_CALIBRATION
+                    and (not axis.encoder.is_ready or axis.encoder.config.direction not in (-1, 1))):
+                raise RuntimeError("AB offset calibration stopped without a valid reference")
+            if (state == e.AXIS_STATE_ENCODER_HALL_PHASE_CALIBRATION
+                    and not axis.encoder.hall_ab_calibrated):
+                raise RuntimeError("Hall edge calibration stopped without a valid table")
+        errors()
+        axis.config.enable_watchdog = False  # Confirmed IDLE; safe to print/save/reboot.
+        wait_until(lambda: axis.encoder.is_ready, 3, "Calibrated phase did not become ready")
+        errors()
+        if not axis.encoder.hall_ab_calibrated or not axis.encoder.is_ready or not axis.motor.is_calibrated:
+            raise RuntimeError("Calibration completed without valid motor/Hall+AB results")
+        print("AB direction:", axis.encoder.config.direction,
+              "Hall direction:", axis.encoder.hall_ab_hall_direction,
+              "spread (electrical rad):", axis.encoder.hall_ab_calib_spread)
+        edges = []
+        for edge in range(6):
+            forward = axis.encoder.get_hall_ab_edge(edge, False)
+            reverse = axis.encoder.get_hall_ab_edge(edge, True)
+            edges.append((edge, forward, reverse))
+            print("edge {}: forward={:.6f}, reverse={:.6f}".format(edge,
+                  forward, reverse))
+        axis.motor.config.pre_calibrated = True
+        axis.encoder.config.pre_calibrated = True
+        if not axis.encoder.config.pre_calibrated:
+            raise RuntimeError("Firmware rejected pre_calibrated")
+        expected.update({
+            "axis0.motor.config.pre_calibrated": True,
+            "axis0.motor.is_calibrated": True,
+            "axis0.encoder.config.pre_calibrated": True,
+            "axis0.encoder.config.hall_polarity_calibrated": True,
+            "axis0.encoder.config.hall_polarity": axis.encoder.config.hall_polarity,
+            "axis0.encoder.config.direction": axis.encoder.config.direction,
+            "axis0.encoder.hall_ab_calibrated": True,
+            "axis0.encoder.hall_ab_hall_direction": axis.encoder.hall_ab_hall_direction,
+            "axis0.encoder.hall_ab_calib_spread": axis.encoder.hall_ab_calib_spread,
+        })
+        save_and_reconnect(expected, edges)
+        errors()
+        wait_until(lambda: device.axis0.encoder.is_ready, 3, "Hall startup reference did not become ready")
+        errors()
+        if not device.axis0.encoder.hall_ab_calibrated or device.axis0.current_state != e.AXIS_STATE_IDLE:
+            raise RuntimeError("Unexpected post-reboot state")
+        print("Saved and rebooted: M0 is IDLE with a stationary Hall reference. No closed-loop motion commanded.")
+        print("phase_locked remains false until enough normal-motion Hall edges have corrected the initial angle.")
+    finally:
+        # Also stop on Ctrl-C, timeout or any calibration error.
+        for name in ("axis0", "axis1"):
+            try:
+                getattr(device, name).requested_state = e.AXIS_STATE_IDLE
+            except Exception:
+                pass  # May be disconnected/rebooting; firmware boots into IDLE.
+
+
+if __name__ == "__main__":
+    run(arguments())

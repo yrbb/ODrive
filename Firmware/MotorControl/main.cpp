@@ -224,7 +224,9 @@ bool ODrive::any_error() {
 }
 
 uint64_t ODrive::get_drv_fault() {
-#if AXIS_COUNT == 1
+#if HALL_AB_M0_TEST
+    return UINT64_MAX; // Unsupported: EG3113 has no SPI fault registers.
+#elif AXIS_COUNT == 1
     return motors[0].gate_driver_.get_error();
 #elif AXIS_COUNT == 2
     return (uint64_t)motors[0].gate_driver_.get_error() | ((uint64_t)motors[1].gate_driver_.get_error() << 32ULL);
@@ -679,6 +681,28 @@ extern "C" int main(void) {
             || (odrv.config_.enable_uart_a && !uart_a)
             || (odrv.config_.enable_uart_b && !uart_b)
             || (odrv.config_.enable_uart_c && !uart_c);
+
+#if HALL_AB_M0_TEST
+    // Fixed bench wiring. Do not let a saved generic pin mode steal TIM2.
+    odrv.config_.enable_brake_resistor = false;
+    odrv.config_.gpio_modes[7] = ODrive::GPIO_MODE_ENC0;
+    odrv.config_.gpio_modes[8] = ODrive::GPIO_MODE_ENC0;
+    odrv.config_.gpio_modes[9] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
+    odrv.config_.gpio_modes[10] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
+    odrv.config_.gpio_modes[11] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
+    axes[0].config_.enable_step_dir = false;
+    axes[1].config_.enable_step_dir = false;
+    axes[0].controller_.config_.load_encoder_axis = 0;
+    // Boot must remain motionless even if old bench settings were saved.
+    for (Axis& axis : axes) {
+        axis.config_.startup_motor_calibration = false;
+        axis.config_.startup_encoder_index_search = false;
+        axis.config_.startup_encoder_offset_calibration = false;
+        axis.config_.startup_homing = false;
+        axis.config_.startup_closed_loop_control = false;
+        axis.config_.enable_sensorless_mode = false;
+    }
+#endif
 
     // Init board-specific peripherals
     if (!board_init()) {

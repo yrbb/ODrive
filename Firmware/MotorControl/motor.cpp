@@ -193,6 +193,16 @@ Motor::Motor(TIM_HandleTypeDef* timer,
  * @returns: True on success, false otherwise
  */
 bool Motor::arm(PhaseControlLaw<3>* control_law) {
+#if HALL_AB_M0_TEST
+    if (axis_->axis_num_ != 0) {
+        axis_->error_ |= Axis::ERROR_INVALID_STATE;
+        return false;
+    }
+    if (odrv.config_.enable_brake_resistor) {
+        disarm_with_error(ERROR_BRAKE_RESISTOR_DISARMED);
+        return false;
+    }
+#endif
     axis_->mechanical_brake_.release();
 
     CRITICAL_SECTION() {

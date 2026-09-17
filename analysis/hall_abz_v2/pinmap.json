@@ -1,0 +1,48 @@
+{
+  "revision": "V2",
+  "date": "2026-09-16",
+  "mcu": "STM32F405RGT6",
+  "package": "LQFP64",
+  "status": "design_proposal_not_pcb_verified",
+  "scope": "Two axes, each with independent three-phase Hall and full ABZ inputs",
+  "original_unused_gpio": ["PA2", "PA3", "PC4", "PC13", "PC14", "PB2", "PB12", "PD2"],
+  "reserved_gpio": ["PB2", "PD2"],
+  "signals": [
+    {"net": "M0_ENC_A", "gpio": "PB4", "pin": 56, "group": "ab", "mode": "AF2", "peripheral": "TIM3_CH1", "old_role": "M0 Hall U"},
+    {"net": "M0_ENC_B", "gpio": "PB5", "pin": 57, "group": "ab", "mode": "AF2", "peripheral": "TIM3_CH2", "old_role": "M0 Hall V"},
+    {"net": "M0_ENC_Z", "gpio": "PC9", "pin": 40, "group": "z", "mode": "GPIO_EXTI", "peripheral": "EXTI9", "old_role": "M0 Hall W"},
+    {"net": "M0_HALL_U", "gpio": "PC4", "pin": 24, "group": "h0", "mode": "GPIO_INPUT", "peripheral": "GPIOC.IDR", "old_role": "NC", "hall_old_gpio": "PB4"},
+    {"net": "M0_HALL_V", "gpio": "PB12", "pin": 33, "group": "h0", "mode": "GPIO_INPUT", "peripheral": "GPIOB.IDR", "old_role": "NC", "hall_old_gpio": "PB5"},
+    {"net": "M0_HALL_W", "gpio": "PA3", "pin": 17, "group": "h0", "mode": "GPIO_INPUT", "peripheral": "GPIOA.IDR", "old_role": "NC", "hall_old_gpio": "PC9"},
+    {"net": "M1_ENC_A", "gpio": "PB6", "pin": 58, "group": "ab", "mode": "AF2", "peripheral": "TIM4_CH1", "old_role": "M1 Hall U"},
+    {"net": "M1_ENC_B", "gpio": "PB7", "pin": 59, "group": "ab", "mode": "AF2", "peripheral": "TIM4_CH2", "old_role": "M1 Hall V"},
+    {"net": "M1_ENC_Z", "gpio": "PC15", "pin": 4, "group": "z", "mode": "GPIO_EXTI", "peripheral": "EXTI15", "old_role": "M1 Hall W"},
+    {"net": "M1_HALL_U", "gpio": "PC13", "pin": 2, "group": "h1", "mode": "GPIO_INPUT", "peripheral": "GPIOC.IDR", "old_role": "NC", "hall_old_gpio": "PB6"},
+    {"net": "M1_HALL_V", "gpio": "PC14", "pin": 3, "group": "h1", "mode": "GPIO_INPUT", "peripheral": "GPIOC.IDR", "old_role": "NC", "hall_old_gpio": "PB7"},
+    {"net": "M1_HALL_W", "gpio": "PA2", "pin": 16, "group": "h1", "mode": "GPIO_INPUT", "peripheral": "GPIOA.IDR", "old_role": "NC", "hall_old_gpio": "PC15"}
+  ],
+  "unchanged_nets": {
+    "PA0": "TX", "PA1": "RX", "PA4": "M1_TEMP", "PA5": "AUX_TEMP", "PA6": "VBUS_S",
+    "PA7": "M1_AL", "PA8": "M0_AH", "PA9": "M0_BH", "PA10": "M0_CH",
+    "PA11": "USB_DM", "PA12": "USB_DP", "PA13": "SWDIO", "PA14": "SWCLK", "PA15": "ENC_CS1",
+    "PB0": "M1_BL", "PB1": "M1_CL", "PB3": "ENC_CS2", "PB8": "CAN_R", "PB9": "CAN_D",
+    "PB10": "AUX_L", "PB11": "AUX_H", "PB13": "M0_AL", "PB14": "M0_BL", "PB15": "M0_CL",
+    "PC0": "M0_SO1", "PC1": "M0_SO2", "PC2": "M1_SO2", "PC3": "M1_SO1", "PC5": "M0_TEMP",
+    "PC6": "M1_AH", "PC7": "M1_BH", "PC8": "M1_CH",
+    "PC10": "SPI_SCK", "PC11": "SPI_MISO", "PC12": "SPI_MOSI",
+    "PH0": "OSC_IN", "PH1": "OSC_OUT"
+  },
+  "package_pins_in_order": [
+    "VBAT", "PC13", "PC14", "PC15", "PH0", "PH1", "NRST", "PC0", "PC1", "PC2", "PC3", "VSSA", "VDDA", "PA0", "PA1", "PA2",
+    "PA3", "VSS", "VDD", "PA4", "PA5", "PA6", "PA7", "PC4", "PC5", "PB0", "PB1", "PB2", "PB10", "PB11", "VCAP1", "VSS",
+    "PB12", "PB13", "PB14", "PB15", "PC6", "PC7", "PC8", "PC9", "PA8", "PA9", "PA10", "PA11", "PA12", "PA13", "VCAP2", "VDD",
+    "PA14", "PA15", "PC10", "PC11", "PC12", "PD2", "PB3", "PB4", "PB5", "PB6", "PB7", "BOOT0", "PB8", "PB9", "VSS", "VDD"
+  ],
+  "notes": [
+    "Connector physical pin numbers, input voltage and conditioning are not specified by this MCU-only proposal.",
+    "Power pins absent from the uploaded MCU symbol unit are listed by package name only; supply nets are not inferred.",
+    "U/V/W preserve the logical order of the former ENC_A/B/Z Hall inputs; motor wire order and polarity require calibration.",
+    "Hall and ABZ outputs must be separate nets. No sensor outputs may be tied together.",
+    "EXTI event detection is not synchronous hardware capture of the encoder counter."
+  ]
+}

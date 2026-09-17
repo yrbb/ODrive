@@ -160,7 +160,16 @@
 #define  VDD_VALUE		      ((uint32_t)3300U) /*!< Value of VDD in mv */           
 #define  TICK_INT_PRIORITY            ((uint32_t)6U)   /*!< tick interrupt priority */            
 #define  USE_RTOS                     0U     
+#if HALL_AB_M0_TEST
+/* STM32F405/407 erratum ES0182, "Internal noise impacting the ADC accuracy":
+ * disable Flash prefetch and retain both caches. On this low-gain current-sense
+ * board, prefetch noise can trip the instantaneous bus-current protection.
+ * Keep the stable legacy build's Flash configuration unchanged.
+ */
+#define  PREFETCH_ENABLE              0U
+#else
 #define  PREFETCH_ENABLE              1U
+#endif
 #define  INSTRUCTION_CACHE_ENABLE     1U
 #define  DATA_CACHE_ENABLE            1U
 

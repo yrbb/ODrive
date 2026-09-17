@@ -78,12 +78,16 @@ osThreadId analog_thread = 0;
 
 // @brief Arms the brake resistor
 void safety_critical_arm_brake_resistor() {
+#if HALL_AB_M0_TEST
+    brake_resistor_armed = false;
+    return;
+#endif
     CRITICAL_SECTION() {
         for (size_t i = 0; i < AXIS_COUNT; ++i) {
             axes[i].motor_.I_bus_ = 0.0f;
         }
         brake_resistor_armed = true;
-#if HW_VERSION_MAJOR == 3
+#if HW_VERSION_MAJOR == 3 && !HALL_AB_M0_TEST
         htim2.Instance->CCR3 = 0;
         htim2.Instance->CCR4 = TIM_APB1_PERIOD_CLOCKS + 1;
 #endif
@@ -99,7 +103,7 @@ void safety_critical_disarm_brake_resistor() {
 
     CRITICAL_SECTION() {
         brake_resistor_armed = false;
-#if HW_VERSION_MAJOR == 3
+#if HW_VERSION_MAJOR == 3 && !HALL_AB_M0_TEST
         htim2.Instance->CCR3 = 0;
         htim2.Instance->CCR4 = TIM_APB1_PERIOD_CLOCKS + 1;
 #endif
@@ -122,7 +126,7 @@ void safety_critical_apply_brake_resistor_timings(uint32_t low_off, uint32_t hig
 
     CRITICAL_SECTION() {
         if (brake_resistor_armed) {
-#if HW_VERSION_MAJOR == 3
+#if HW_VERSION_MAJOR == 3 && !HALL_AB_M0_TEST
             // Safe update of low and high side timings
             // To avoid race condition, first reset timings to safe state
             // ch3 is low side, ch4 is high side
@@ -144,6 +148,9 @@ void start_adc_pwm() {
     }
 
     for (Motor& motor: motors) {
+#if HALL_AB_M0_TEST
+        if (&motor != &motors[0]) continue; // Keep M1 channels disabled.
+#endif
         // Init PWM
         int half_load = TIM_1_8_PERIOD_CLOCKS / 2;
         motor.timer_->Instance->CCR1 = half_load;
@@ -171,14 +178,14 @@ void start_adc_pwm() {
 
 
     // Start brake resistor PWM in floating output configuration
-#if HW_VERSION_MAJOR == 3
+#if HW_VERSION_MAJOR == 3 && !HALL_AB_M0_TEST
     htim2.Instance->CCR3 = 0;
     htim2.Instance->CCR4 = TIM_APB1_PERIOD_CLOCKS + 1;
     HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_3);
     HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_4);
 #endif
 
-    if (odrv.config_.enable_brake_resistor) {
+    if (odrv.config_.enable_brake_resistor && !HALL_AB_M0_TEST) {
         safety_critical_arm_brake_resistor();
     }
 }
@@ -329,7 +336,7 @@ void update_brake_current() {
 
     float brake_duty = 0.0f;
     float brake_current = 0.0f;
-    if (odrv.config_.enable_brake_resistor) {
+    if (odrv.config_.enable_brake_resistor && !HALL_AB_M0_TEST) {
         if (!(odrv.config_.brake_resistance > 0.0f)) {
             odrv.disarm_with_error(ODrive::ERROR_INVALID_BRAKE_RESISTANCE);
             return;

@@ -26,7 +26,13 @@
 
 // IMPORTANT: if you change, reorder or otherwise modify any of the fields in
 // the config structs without changing its total length, make sure to increment this number:
+#if HALL_AB_M0_TEST
+// Version 3 also invalidates Hall tables accepted by the old running-mean
+// spread check. They must be regenerated with the corrected repeatability test.
+static constexpr uint16_t config_version = 0x0003;
+#else
 static constexpr uint16_t config_version = 0x0001;
+#endif
 
 /* Private variables ---------------------------------------------------------*/
 /* Private function prototypes -----------------------------------------------*/

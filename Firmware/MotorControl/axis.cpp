@@ -128,6 +128,10 @@ void Axis::decode_step_dir_pins() {
 
 // @brief (de)activates step/dir input
 void Axis::set_step_dir_active(bool active) {
+#if HALL_AB_M0_TEST
+    step_dir_active_ = false; // PA15/PB3 belong exclusively to TIM2 in this build.
+    return;
+#endif
     if (active) {
         // Subscribe to rising edges of the step GPIO
         if (!step_gpio_.subscribe(true, false, step_cb_wrapper, this)) {
@@ -255,6 +259,17 @@ bool Axis::run_lockin_spin(const LockinConfig_t &lockin_config, bool remain_arme
 
 
 bool Axis::start_closed_loop_control() {
+#if HALL_AB_M0_TEST
+    if (axis_num_ != 0 || config_.enable_sensorless_mode ||
+        controller_.config_.load_encoder_axis != 0 ||
+        (encoder_.mode_ == Encoder::MODE_HALL_AB &&
+         (!encoder_.is_ready_ || encoder_.error_ != Encoder::ERROR_NONE ||
+          (encoder_.config_.direction != 1 && encoder_.config_.direction != -1) ||
+          motor_.config_.motor_type != Motor::MOTOR_TYPE_HIGH_CURRENT))) {
+        error_ |= ERROR_INVALID_STATE;
+        return false;
+    }
+#endif
     bool sensorless_mode = config_.enable_sensorless_mode;
 
     if (sensorless_mode) {
@@ -337,6 +352,14 @@ bool Axis::stop_closed_loop_control() {
 }
 
 bool Axis::run_closed_loop_control_loop() {
+#if HALL_AB_M0_TEST
+    if (encoder_.mode_ == Encoder::MODE_HALL_AB) {
+        if (!start_closed_loop_control()) {
+            motor_.disarm();
+            return false;
+        }
+    } else
+#endif
     start_closed_loop_control();
     set_step_dir_active(config_.enable_step_dir);
 
@@ -441,7 +464,11 @@ bool Axis::run_homing() {
 }
 
 bool Axis::run_idle_loop() {
+#if HALL_AB_M0_TEST
+    last_drv_fault_ = UINT32_MAX; // EG3113 has no SPI status registers.
+#else
     last_drv_fault_ = motor_.gate_driver_.get_error();
+#endif
     mechanical_brake_.engage();
     set_step_dir_active(config_.enable_step_dir && config_.step_dir_always_on);
     while (requested_state_ == AXIS_STATE_UNDEFINED) {

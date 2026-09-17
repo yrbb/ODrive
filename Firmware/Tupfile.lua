@@ -370,6 +370,16 @@ elseif boards[boardversion] == nil then
 end
 board = boards[boardversion]
 
+hall_ab_m0_test = tup.getconfig("HALL_AB_M0_TEST") == "true"
+if hall_ab_m0_test then
+    if boardversion ~= "v3.6-56V" then
+        error("Hall+AB bench wiring requires the custom v3.6-56V EG3113 board")
+    end
+    CFLAGS += '-DHALL_AB_M0_TEST=1'
+else
+    CFLAGS += '-DHALL_AB_M0_TEST=0'
+end
+
 -- --not 
 -- TODO: remove this setting
 if tup.getconfig("USB_PROTOCOL") ~= "native" and tup.getconfig("USB_PROTOCOL") ~= "" then
@@ -419,11 +429,20 @@ print('Using python command "'..python_command..'"')
 -- }
 
 -- Autogen files from YAML interface definitions
+interface_definition = 'odrive-interface.yaml'
+if hall_ab_m0_test then
+    interface_definition = 'autogen/hall_ab-interface.yaml'
+    tup.frule{
+        inputs={'odrive-interface.yaml', 'hall_ab_interface.yaml', extra_inputs='hall_ab_interface.py'},
+        command=python_command..' hall_ab_interface.py %f --output %o',
+        outputs=interface_definition
+    }
+end
 root_interface = board.include[1].root_interface
-tup.frule{inputs={'fibre-cpp/interfaces_template.j2', extra_inputs='odrive-interface.yaml'}, command=python_command..' interface_generator_stub.py --definitions odrive-interface.yaml --template %f --output %o', outputs='autogen/interfaces.hpp'}
-tup.frule{inputs={'fibre-cpp/function_stubs_template.j2', extra_inputs='odrive-interface.yaml'}, command=python_command..' interface_generator_stub.py --definitions odrive-interface.yaml --template %f --output %o', outputs='autogen/function_stubs.hpp'}
-tup.frule{inputs={'fibre-cpp/endpoints_template.j2', extra_inputs='odrive-interface.yaml'}, command=python_command..' interface_generator_stub.py --definitions odrive-interface.yaml --generate-endpoints '..root_interface..' --template %f --output %o', outputs='autogen/endpoints.hpp'}
-tup.frule{inputs={'fibre-cpp/type_info_template.j2', extra_inputs='odrive-interface.yaml'}, command=python_command..' interface_generator_stub.py --definitions odrive-interface.yaml --template %f --output %o', outputs='autogen/type_info.hpp'}
+tup.frule{inputs={'fibre-cpp/interfaces_template.j2', extra_inputs=interface_definition}, command=python_command..' interface_generator_stub.py --definitions '..interface_definition..' --template %f --output %o', outputs='autogen/interfaces.hpp'}
+tup.frule{inputs={'fibre-cpp/function_stubs_template.j2', extra_inputs=interface_definition}, command=python_command..' interface_generator_stub.py --definitions '..interface_definition..' --template %f --output %o', outputs='autogen/function_stubs.hpp'}
+tup.frule{inputs={'fibre-cpp/endpoints_template.j2', extra_inputs=interface_definition}, command=python_command..' interface_generator_stub.py --definitions '..interface_definition..' --generate-endpoints '..root_interface..' --template %f --output %o', outputs='autogen/endpoints.hpp'}
+tup.frule{inputs={'fibre-cpp/type_info_template.j2', extra_inputs=interface_definition}, command=python_command..' interface_generator_stub.py --definitions '..interface_definition..' --template %f --output %o', outputs='autogen/type_info.hpp'}
 
 
 add_pkg(board)

@@ -34,6 +34,20 @@ bool Encoder::apply_config(ODriveIntf::MotorIntf::MotorType motor_type) {
 }
 
 void Encoder::setup() {
+#if HALL_AB_M0_TEST
+    mode_ = config_.mode;
+    if ((axis_->axis_num_ == 0 && mode_ != MODE_INCREMENTAL && mode_ != MODE_HALL_AB) ||
+        (axis_->axis_num_ != 0 && mode_ != MODE_INCREMENTAL)) {
+        set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+        return;
+    }
+    if (mode_ == MODE_HALL_AB) {
+        config_.use_index = false;
+        is_ready_ = false; // wait for a valid, stable Hall sample
+        hall_ab_offset_valid_ = false;
+        hall_ab_tracker_ = {};
+    }
+#endif
     HAL_TIM_Encoder_Start(timer_, TIM_CHANNEL_ALL);
     set_idx_subscribe();
 
@@ -67,6 +81,18 @@ void Encoder::setup() {
 }
 
 void Encoder::set_error(Error error) {
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) {
+        is_ready_ = false;
+        hall_ab_offset_valid_ = false;
+        hall_ab_tracker_.ready = false;
+        hall_ab_tracker_.locked = false;
+        hall_ab_tracker_.failed = true;
+        phase_.reset();
+        phase_vel_.reset();
+        axis_->motor_.disarm();
+    }
+#endif
     vel_estimate_valid_ = false;
     pos_estimate_valid_ = false;
     error_ |= error;
@@ -108,6 +134,12 @@ void Encoder::enc_index_cb() {
 }
 
 void Encoder::set_idx_subscribe(bool override_enable) {
+#if HALL_AB_M0_TEST
+    if (config_.mode == MODE_HALL_AB) {
+        index_gpio_.unsubscribe();
+        return;
+    }
+#endif
     if (config_.use_index && (override_enable || !config_.find_idx_on_lockin_only)) {
         if (!index_gpio_.subscribe(true, false, enc_index_cb_wrapper, this)) {
             odrv.misconfigured_ = true;
@@ -128,6 +160,14 @@ void Encoder::update_pll_gains() {
 }
 
 void Encoder::check_pre_calibrated() {
+#if HALL_AB_M0_TEST
+    if (config_.mode == MODE_HALL_AB) {
+        config_.pre_calibrated = config_.pre_calibrated && config_.hall_polarity_calibrated &&
+            config_.hall_ab_calibration.matches(config_.cpr, axis_->motor_.config_.pole_pairs,
+                                                config_.direction, config_.hall_polarity);
+        return;
+    }
+#endif
     // TODO: restoring config from python backup is fragile here (ACIM motor type must be set first)
     if (axis_->motor_.config_.motor_type != Motor::MOTOR_TYPE_ACIM) {
         if (!is_ready_)
@@ -208,7 +248,32 @@ bool Encoder::run_direction_find() {
 
 
 bool Encoder::run_hall_polarity_calibration() {
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) {
+        if (axis_->motor_.config_.motor_type != Motor::MOTOR_TYPE_HIGH_CURRENT ||
+            !(std::isfinite(config_.calib_scan_omega) && config_.calib_scan_omega > 0.0f) ||
+            !(std::isfinite(axis_->config_.calibration_lockin.accel) && axis_->config_.calibration_lockin.accel > 0.0f) ||
+            !(std::isfinite(axis_->config_.calibration_lockin.ramp_time) && axis_->config_.calibration_lockin.ramp_time > 0.0f)) {
+            set_error(ERROR_HALL_AB_CALIBRATION_FAILED);
+            return false;
+        }
+        CRITICAL_SECTION() {
+            config_.hall_ab_calibration.calibrated = false;
+            config_.pre_calibrated = false;
+            hall_ab_offset_valid_ = false;
+            hall_ab_tracker_ = {};
+            is_ready_ = false;
+        }
+    }
+#endif
     Axis::LockinConfig_t lockin_config = axis_->config_.calibration_lockin;
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) {
+        lockin_config.current = axis_->motor_.config_.calibration_current;
+        lockin_config.vel = std::abs(config_.calib_scan_omega);
+        lockin_config.accel = std::abs(lockin_config.accel);
+    }
+#endif
     lockin_config.finish_distance = lockin_config.vel * 3.0f; // run for 3 seconds
     lockin_config.finish_on_distance = true;
     lockin_config.finish_on_enc_idx = false;
@@ -225,6 +290,11 @@ bool Encoder::run_hall_polarity_calibration() {
     states_seen_count_.fill(0);
     bool success = axis_->run_lockin_spin(lockin_config, false, loop_cb);
     sample_hall_states_ = false;
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) {
+        success = success && axis_->check_for_errors() && odrv.error_ == ODrive::ERROR_NONE;
+    }
+#endif
 
     if (success) {
         std::bitset<8> state_seen;
@@ -269,6 +339,9 @@ bool Encoder::run_hall_polarity_calibration() {
 }
 
 bool Encoder::run_hall_phase_calibration() {
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) return run_hall_ab_calibration();
+#endif
     Axis::LockinConfig_t lockin_config = axis_->config_.calibration_lockin;
     lockin_config.finish_distance = lockin_config.vel * 30.0f; // run for 30 seconds
     lockin_config.finish_on_distance = true;
@@ -322,11 +395,117 @@ bool Encoder::run_hall_phase_calibration() {
     return success;
 }
 
+#if HALL_AB_M0_TEST
+float Encoder::get_hall_ab_edge(uint8_t edge, bool reverse) {
+    if (edge >= 6 || !config_.hall_ab_calibration.calibrated) return NAN;
+    return reverse ? config_.hall_ab_calibration.reverse[edge] : config_.hall_ab_calibration.forward[edge];
+}
+
+bool Encoder::run_hall_ab_calibration() {
+    if (axis_->axis_num_ != 0 || !hall_ab_offset_valid_ || !config_.hall_polarity_calibrated ||
+        config_.cpr <= 0 || axis_->motor_.config_.pole_pairs <= 0 ||
+        (config_.direction != 1 && config_.direction != -1) ||
+        !(config_.hall_ab_calib_max_error > 0.0f && config_.hall_ab_calib_max_error < 0.5f) ||
+        !(config_.calib_range > 0.0f && config_.calib_range <= 0.1f) ||
+        !(std::isfinite(config_.calib_scan_omega) && config_.calib_scan_omega > 0.0f) ||
+        axis_->motor_.config_.motor_type != Motor::MOTOR_TYPE_HIGH_CURRENT ||
+        !(std::isfinite(axis_->config_.calibration_lockin.accel) && axis_->config_.calibration_lockin.accel > 0.0f) ||
+        !(std::isfinite(axis_->config_.calibration_lockin.ramp_time) && axis_->config_.calibration_lockin.ramp_time > 0.0f)) {
+        set_error(ERROR_HALL_AB_CALIBRATION_FAILED);
+        return false;
+    }
+
+    hall_ab::Calibration result;
+    result.cpr = config_.cpr;
+    result.pole_pairs = axis_->motor_.config_.pole_pairs;
+    result.ab_direction = config_.direction;
+    result.polarity = config_.hall_polarity;
+    CRITICAL_SECTION() {
+        config_.hall_ab_calibration.calibrated = false;
+        config_.pre_calibrated = false;
+        hall_ab_calibrating_ = true;
+    }
+
+    bool success = true;
+    for (int direction : {1, -1}) {
+        Axis::LockinConfig_t lockin = axis_->config_.calibration_lockin;
+        // Always use the explicitly configured motor calibration current.
+        lockin.current = axis_->motor_.config_.calibration_current;
+        lockin.ramp_distance = direction * M_PI;
+        lockin.accel = std::abs(lockin.accel);
+        lockin.vel = direction * config_.calib_scan_omega;
+        lockin.finish_distance = direction * 3.0f * hall_ab::tau * result.pole_pairs;
+        lockin.finish_on_distance = true;
+        lockin.finish_on_vel = false;
+        lockin.finish_on_enc_idx = false;
+        CRITICAL_SECTION() {
+            hall_ab_collector_ = {};
+            hall_ab_calibration_direction_ = direction;
+        }
+        auto callback = [this](bool constant_velocity) {
+            hall_ab_collecting_ = constant_velocity;
+            return true;
+        };
+        success = axis_->run_lockin_spin(lockin, false, callback);
+        CRITICAL_SECTION() { hall_ab_collecting_ = false; }
+        auto& edges = direction > 0 ? result.forward : result.reverse;
+        success = success && error_ == ERROR_NONE &&
+            hall_ab_collector_.finish(edges, result.pole_pairs, config_.hall_ab_calib_max_error,
+                config_.calib_range, direction * config_.direction, result.max_deviation);
+        if (!success) break;
+        if (direction > 0) result.hall_direction = hall_ab_collector_.hall_direction;
+        else success = result.hall_direction == hall_ab_collector_.hall_direction;
+        if (!success) break;
+    }
+    result.calibrated = success;
+    success = success && result.valid();
+    CRITICAL_SECTION() {
+        // A protection IRQ or host cancellation can arrive after the scan's
+        // terminal condition. Validate and publish as one transaction.
+        success = success && error_ == ERROR_NONE && axis_->check_for_errors() &&
+            odrv.error_ == ODrive::ERROR_NONE &&
+            axis_->requested_state_ == Axis::AXIS_STATE_UNDEFINED &&
+            result.metadata_matches(config_.cpr, axis_->motor_.config_.pole_pairs,
+                                    config_.direction, config_.hall_polarity);
+        hall_ab_collecting_ = false;
+        hall_ab_calibrating_ = false;
+        hall_ab_tracker_ = {};
+        is_ready_ = false;
+        if (success) config_.hall_ab_calibration = result;
+    }
+    if (!success) {
+        hall_ab_offset_valid_ = false;
+        set_error(ERROR_HALL_AB_CALIBRATION_FAILED);
+    }
+    return success;
+}
+
+#endif
+
 // @brief Turns the motor in one direction for a bit and then in the other
 // direction in order to find the offset between the electrical phase 0
 // and the encoder state 0.
 bool Encoder::run_offset_calibration() {
     const float start_lock_duration = 1.0f;
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) {
+        CRITICAL_SECTION() {
+            config_.hall_ab_calibration.calibrated = false;
+            config_.pre_calibrated = false;
+            hall_ab_offset_valid_ = false;
+            hall_ab_tracker_ = {};
+            is_ready_ = false;
+        }
+        // The bench host configures at least two mechanical turns per scan.
+        if (!(config_.cpr > 0 && axis_->motor_.config_.pole_pairs > 0 &&
+              std::isfinite(config_.calib_scan_distance) &&
+              config_.calib_scan_distance >= 4.0f * M_PI * axis_->motor_.config_.pole_pairs * 0.999f &&
+              std::isfinite(config_.calib_scan_omega) && config_.calib_scan_omega > 0.0f)) {
+            set_error(ERROR_CPR_POLEPAIRS_MISMATCH);
+            return false;
+        }
+    }
+#endif
 
     // Require index found if enabled
     if (config_.use_index && !index_found_) {
@@ -341,6 +520,10 @@ bool Encoder::run_offset_calibration() {
 
     // We use shadow_count_ to do the calibration, but the offset is used by count_in_cpr_
     // Therefore we have to sync them for calibration
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) set_linear_count(count_in_cpr_);
+    else
+#endif
     shadow_count_ = count_in_cpr_;
 
     CRITICAL_SECTION() {
@@ -447,6 +630,28 @@ bool Encoder::run_offset_calibration() {
         osDelay(1);
     }
 
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) {
+        // Do not let an IRQ disarm between the success check and publishing a
+        // session-valid reference. No interrupted/empty scan may commit.
+        bool success = false;
+        CRITICAL_SECTION() {
+            success = axis_->motor_.is_armed_ &&
+                axis_->requested_state_ == Axis::AXIS_STATE_UNDEFINED && num_steps &&
+                error_ == ERROR_NONE && axis_->check_for_errors() && odrv.error_ == ODrive::ERROR_NONE;
+            axis_->motor_.disarm();
+            if (success) {
+                config_.phase_offset = encvaluesum / num_steps;
+                int32_t residual = encvaluesum - ((int64_t)config_.phase_offset * (int64_t)num_steps);
+                config_.phase_offset_float = (float)residual / (float)num_steps + 0.5f;
+                hall_ab_offset_valid_ = true;
+                is_ready_ = true;
+            }
+        }
+        return success;
+    }
+#endif
+
     // Motor disarmed because of an error
     if (!axis_->motor_.is_armed_) {
         return false;
@@ -476,6 +681,9 @@ static bool decode_hall(uint8_t hall_state, int32_t* hall_cnt) {
 
 void Encoder::sample_now() {
     switch (mode_) {
+#if HALL_AB_M0_TEST
+        case MODE_HALL_AB:
+#endif
         case MODE_INCREMENTAL: {
             tim_cnt_sample_ = (int16_t)timer_->Instance->CNT;
         } break;
@@ -526,6 +734,9 @@ void Encoder::decode_hall_samples() {
 }
 
 bool Encoder::abs_spi_start_transaction() {
+#if HALL_AB_M0_TEST
+    return false; // Reserved CS pins; reject before touching the shared arbiter.
+#endif
     if (mode_ & MODE_FLAG_ABS){
         if (Stm32SpiArbiter::acquire_task(&spi_task_)) {
             spi_task_.ncs_gpio = abs_spi_cs_gpio_;
@@ -612,6 +823,9 @@ done:
 }
 
 void Encoder::abs_spi_cs_pin_init(){
+#if HALL_AB_M0_TEST
+    return; // Config setters must not turn CS1/CS2 back into outputs.
+#endif
     // Decode and init cs pin
 #if HW_VERSION_MAJOR == 4
     if (mode_ == MODE_SPI_ABS_MA732)
@@ -649,11 +863,41 @@ int32_t Encoder::hall_model(float internal_pos) {
 }
 
 bool Encoder::update() {
+#if HALL_AB_M0_TEST
+    int16_t count_sample = tim_cnt_sample_;
+    bool hall_ab_config_valid = true;
+    if (mode_ == MODE_HALL_AB) {
+        // Freeze one coherent software snapshot before a higher-priority
+        // sampling IRQ can replace it. GPIO capture and TIM2 CNT have a small
+        // fixed hardware read skew, but cannot now come from different cycles.
+        CRITICAL_SECTION() {
+            count_sample = tim_cnt_sample_;
+            decode_hall_samples();
+        }
+        hall_ab_config_valid = config_.mode == mode_ && !config_.use_index &&
+            config_.cpr > 0 && axis_->motor_.config_.pole_pairs > 0;
+        if (!hall_ab_config_valid) {
+            set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+        }
+        if (hall_ab_tracker_.failed && !axis_->motor_.is_armed_) {
+            if (error_ == ERROR_NONE) {
+                hall_ab_tracker_ = {}; // explicit clear_errors permits a fresh reference
+                hall_ab_offset_valid_ = false;
+            }
+        }
+    }
+#endif
     // update internal encoder state.
     int32_t delta_enc = 0;
     int32_t pos_abs_latched = pos_abs_; //LATCH
 
     switch (mode_) {
+#if HALL_AB_M0_TEST
+        case MODE_HALL_AB: {
+            delta_enc = hall_ab::delta16(static_cast<uint16_t>(count_sample),
+                                        static_cast<uint16_t>(shadow_count_));
+        } break;
+#endif
         case MODE_INCREMENTAL: {
             //TODO: use count_in_cpr_ instead as shadow_count_ can overflow
             //or use 64 bit
@@ -760,6 +1004,9 @@ bool Encoder::update() {
     }
 
     shadow_count_ += delta_enc;
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB && !hall_ab_config_valid) return false;
+#endif
     count_in_cpr_ += delta_enc;
     count_in_cpr_ = mod(count_in_cpr_, config_.cpr);
 
@@ -833,6 +1080,68 @@ bool Encoder::update() {
     float elec_rad_per_enc = axis_->motor_.config_.pole_pairs * 2 * M_PI * (1.0f / (float)(config_.cpr));
     float ph = elec_rad_per_enc * (interpolated_enc - config_.phase_offset_float);
     
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) {
+        // Keep consuming hardware counts/PLL updates while faulted. Otherwise
+        // coasting for >32768 counts would alias at the next clear_errors().
+        // No electrical reference or controller feedback is published on fault.
+        if (error_ != ERROR_NONE) {
+            is_ready_ = false;
+            pos_estimate_.reset();
+            vel_estimate_.reset();
+            pos_circular_.reset();
+            return false;
+        }
+        if (sample_hall_states_) states_seen_count_[hall_state_]++;
+        int hall = hall_ab::decode(hall_state_ ^ config_.hall_polarity);
+        float raw_phase = hall_ab::wrap(elec_rad_per_enc * config_.direction *
+            (static_cast<float>(count_in_cpr_ - config_.phase_offset) + 0.5f - config_.phase_offset_float));
+        if (hall_ab_collecting_) {
+            float scan_vel = axis_->open_loop_controller_.phase_vel_.any().value_or(0.0f);
+            hall_ab_collector_.sample(hall, raw_phase, delta_enc, hall_ab_calibration_direction_,
+                std::abs(scan_vel) * current_meas_period / elec_rad_per_enc);
+            if (hall_ab_collector_.failed) {
+                set_error(ERROR_HALL_AB_CALIBRATION_FAILED);
+                return false;
+            }
+        }
+        if (config_.hall_ab_calibration.calibrated && !hall_ab_calibrating_) {
+            const auto& cal = config_.hall_ab_calibration;
+            if ((config_.pre_calibrated || hall_ab_offset_valid_) &&
+                (!config_.hall_polarity_calibrated ||
+                 !cal.metadata_matches(config_.cpr, axis_->motor_.config_.pole_pairs,
+                             config_.direction, config_.hall_polarity))) {
+                set_error(ERROR_HALL_AB_CALIBRATION_FAILED);
+                return false;
+            }
+            if (config_.pre_calibrated || hall_ab_offset_valid_) {
+                if (!hall_ab_tracker_.update(cal, hall, elec_rad_per_enc * config_.direction * delta_enc,
+                        current_meas_period, config_.hall_ab_max_error, config_.hall_ab_correction_rate,
+                        hall_ab_offset_valid_ ? raw_phase : NAN)) {
+                    set_error(ERROR_HALL_AB_PHASE_MISMATCH);
+                    return false;
+                }
+                is_ready_ = hall_ab_tracker_.ready;
+                if (is_ready_) {
+                    phase_ = hall_ab::wrap(hall_ab_tracker_.phase +
+                        elec_rad_per_enc * config_.direction * (interpolation_ - 0.5f));
+                    phase_vel_ = (2*M_PI) * *vel_estimate_.present() * axis_->motor_.config_.pole_pairs *
+                        config_.direction + hall_ab_tracker_.correction_velocity;
+                }
+                return true;
+            }
+        }
+        // Bench offset calibration establishes an accurate session-only phase.
+        // A reboot can only become ready via the calibrated Hall reference above.
+        is_ready_ = hall_ab_offset_valid_;
+        if (!is_ready_) {
+            // pre_calibrated may be disabled while the shaft is moved by hand.
+            // Re-enabling it must bootstrap at the current Hall sector, never
+            // resume an old phase that stopped integrating AB displacement.
+            hall_ab_tracker_ = {};
+        }
+    }
+#endif
     if (is_ready_) {
         phase_ = wrap_pm_pi(ph) * config_.direction;
         phase_vel_ = (2*M_PI) * *vel_estimate_.present() * axis_->motor_.config_.pole_pairs * config_.direction;

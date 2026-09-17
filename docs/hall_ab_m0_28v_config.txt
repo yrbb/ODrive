@@ -1,0 +1,88 @@
+# hall_ab 固件：M0 / axis0，20 极对，MT6835 16384 CPR，28 V 空载台架初始配置。
+# 两轴均处于 IDLE 时设置；使用当前分支的 odrivetool 和枚举。
+# KT 暂按相电流峰值定义；若厂家单位是 Nm/Arms，torque_constant 改为 1.21908。
+# 母线正向 2 A 要求电源可持续提供至少 2 A；26~30 V 需符合电源端口允许范围。
+# 2026-09-15：本台架通过全部校准，回灌门限 -0.1 A、电流环带宽 100 rad/s、边沿容差 0.3 rad。
+# 后续运行验证：-0.1 A 门限仍会被采样噪声触发，此文件不是完整速度范围的已验证配置。
+# 请参阅 analysis/hall_ab_adc_noise_20260915.md；不能仅为消错而放宽到超过电源能力的回灌门限。
+# 回灌门限和过压 30 V 仅触发停机，不吸收能量、不钳位母线电压；此验证不覆盖带载制动。
+# 用户确认当前板上两轴均未接 MOS 温度 NTC，因此禁用这两路温度检测。
+
+dev0.axis0.motor.fet_thermistor.config.enabled = False
+dev0.axis1.motor.fet_thermistor.config.enabled = False
+
+dev0.axis0.motor.config.pole_pairs = 20
+dev0.axis0.motor.config.calibration_current = 5
+dev0.axis0.motor.config.resistance_calib_max_voltage = 4
+dev0.axis0.motor.config.motor_type = 0
+dev0.axis0.motor.config.current_lim = 5
+dev0.axis0.motor.config.current_lim_margin = 8
+dev0.axis0.motor.config.requested_current_range = 60
+dev0.axis0.motor.config.current_control_bandwidth = 100
+dev0.axis0.motor.config.torque_constant = 1.72404
+dev0.axis0.motor.config.R_wL_FF_enable = False
+dev0.axis0.motor.config.bEMF_FF_enable = False
+dev0.axis0.motor.config.pre_calibrated = False
+
+dev0.axis0.encoder.config.mode = ENCODER_MODE_HALL_AB
+dev0.axis0.encoder.config.cpr = 16384
+dev0.axis0.encoder.config.use_index = False
+dev0.axis0.encoder.config.bandwidth = 100
+dev0.axis0.encoder.config.calib_scan_omega = 12.566370614359172
+dev0.axis0.encoder.config.calib_scan_distance = 251.32741228718345
+dev0.axis0.encoder.config.calib_range = 0.02
+dev0.axis0.encoder.config.hall_ab_calib_max_error = 0.3
+dev0.axis0.encoder.config.hall_ab_max_error = 0.9
+dev0.axis0.encoder.config.hall_ab_correction_rate = 1.0
+dev0.axis0.encoder.config.hall_polarity_calibrated = False
+dev0.axis0.encoder.config.pre_calibrated = False
+
+dev0.axis0.config.calibration_lockin.ramp_time = 1.0
+dev0.axis0.config.calibration_lockin.ramp_distance = 3.141592653589793
+dev0.axis0.config.calibration_lockin.accel = 20.0
+
+dev0.axis0.config.can.iq_rate_ms = 100
+dev0.axis0.config.can.bus_vi_rate_ms = 100
+
+dev0.axis0.controller.config.load_encoder_axis = 0
+dev0.axis0.controller.config.pos_gain = 1.0
+dev0.axis0.controller.config.vel_gain = 0.1
+dev0.axis0.controller.config.vel_integrator_gain = 0.0
+dev0.axis0.controller.config.vel_limit = 0.5
+dev0.axis0.controller.config.enable_vel_limit = True
+dev0.axis0.controller.config.enable_overspeed_error = True
+dev0.axis0.controller.config.vel_limit_tolerance = 1.2
+dev0.axis0.controller.config.control_mode = CONTROL_MODE_VELOCITY_CONTROL
+dev0.axis0.controller.config.input_mode = INPUT_MODE_PASSTHROUGH
+dev0.axis0.controller.config.spinout_electrical_power_threshold = 10
+dev0.axis0.controller.config.spinout_mechanical_power_threshold = -10
+dev0.axis0.controller.input_vel = 0
+
+dev0.axis0.config.enable_step_dir = False
+dev0.axis0.config.enable_sensorless_mode = False
+dev0.axis0.config.startup_motor_calibration = False
+dev0.axis0.config.startup_encoder_index_search = False
+dev0.axis0.config.startup_encoder_offset_calibration = False
+dev0.axis0.config.startup_homing = False
+dev0.axis0.config.startup_closed_loop_control = False
+dev0.axis0.config.enable_watchdog = False
+
+dev0.config.enable_brake_resistor = False
+dev0.config.brake_resistance = 2.0
+dev0.config.enable_dc_bus_overvoltage_ramp = False
+dev0.config.dc_bus_undervoltage_trip_level = 26
+dev0.config.dc_bus_overvoltage_trip_level = 30
+dev0.config.dc_max_positive_current = 2
+dev0.config.dc_max_negative_current = -0.1
+dev0.config.max_regen_current = 0
+
+# 以上为首次校准前的配置；已有有效标定后，不要再次整份执行以免清除标定标记。
+# requested_current_range 在当前 INA240A1 固定增益硬件上不改变实际量程。
+# 模式设置后需保存重启；当前固件 save_configuration() 会重启，随后须重新连接。
+# 电机 R/L、方向、Hall 极性、offset 和双向 Hall 边沿均由校准产生，不在此硬填。
+# R/L 参考值：phase_resistance 约 0.25 ohm，phase_inductance 约 0.0007 H。
+# 校准顺序：电机 R/L -> Hall 极性 -> AB offset -> 双向 Hall 边沿。
+# 全部成功后再设置以下标记并保存；现有 setup_hall_ab.py 会自动完成。
+# dev0.axis0.motor.config.pre_calibrated = True
+# dev0.axis0.encoder.config.pre_calibrated = True
+# dev0.save_configuration()

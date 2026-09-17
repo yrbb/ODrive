@@ -1,0 +1,54 @@
+# Only included by CONFIG_HALL_AB_M0_TEST=true. Existing fields cannot be overridden.
+interfaces:
+  ODrive.Encoder:
+    attributes:
+      error:
+        flags:
+          HALL_AB_CALIBRATION_FAILED: null
+          HALL_AB_PHASE_MISMATCH: null
+      hall_ab_calibrated:
+        type: readonly bool
+        c_getter: config_.hall_ab_calibration.calibrated
+      hall_ab_phase_locked:
+        type: readonly bool
+        c_getter: hall_ab_tracker_.locked
+      hall_ab_edges:
+        type: readonly uint32
+        c_getter: hall_ab_tracker_.edges
+      hall_ab_phase_error:
+        type: readonly float32
+        c_getter: hall_ab_tracker_.residual
+      hall_ab_calib_spread:
+        type: readonly float32
+        c_getter: config_.hall_ab_calibration.max_deviation
+      hall_ab_hall_direction:
+        type: readonly int32
+        c_getter: config_.hall_ab_calibration.hall_direction
+      config:
+        attributes:
+          hall_ab_calib_max_error:
+            type: float32
+            unit: rad
+            doc: Maximum Hall edge repeatability error during bench calibration.
+          hall_ab_max_error:
+            type: float32
+            unit: rad
+            doc: Maximum electrical phase mismatch before disarming.
+          hall_ab_correction_rate:
+            type: float32
+            unit: rad/s
+            doc: Maximum slew of the electrical reference correction.
+    functions:
+      get_hall_ab_edge:
+        in:
+          edge: uint8
+          reverse: bool
+        out:
+          angle: float32
+valuetypes:
+  ODrive.Encoder.Mode:
+    values:
+      HALL_AB:
+        value: 3
+        doc: M0 bench prototype. Hall on M0 A/B/Z, incremental AB on CS1/CS2 using
+          TIM2. Brake PWM disabled.

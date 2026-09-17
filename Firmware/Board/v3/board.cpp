@@ -95,7 +95,11 @@ Motor motors[AXIS_COUNT] = {
 
 Encoder encoders[AXIS_COUNT] = {
     {
+#if HALL_AB_M0_TEST
+        &htim2, // CS1=PA15 / CS2=PB3, hardware quadrature
+#else
         &htim3, // timer
+#endif
         {M0_ENC_Z_GPIO_Port, M0_ENC_Z_Pin}, // index_gpio
         {M0_ENC_A_GPIO_Port, M0_ENC_A_Pin}, // hallA_gpio
         {M0_ENC_B_GPIO_Port, M0_ENC_B_Pin}, // hallB_gpio
@@ -242,8 +246,13 @@ std::array<GpioFunction, 3> alternate_functions[GPIO_COUNT] = {
     /* GPIO4: */ {{{ODrive::GPIO_MODE_UART_B, GPIO_AF7_USART2}, {ODrive::GPIO_MODE_PWM, GPIO_AF2_TIM5}}},
     /* GPIO5: */ {{}},
     /* GPIO6: */ {{}},
+#if HALL_AB_M0_TEST
+    /* GPIO7: */ {{{ODrive::GPIO_MODE_ENC0, GPIO_AF1_TIM2}}},
+    /* GPIO8: */ {{{ODrive::GPIO_MODE_ENC0, GPIO_AF1_TIM2}}},
+#else
     /* GPIO7: */ {{}},
     /* GPIO8: */ {{}},
+#endif
     /* ENC0_A: */ {{{ODrive::GPIO_MODE_ENC0, GPIO_AF2_TIM3}}},
     /* ENC0_B: */ {{{ODrive::GPIO_MODE_ENC0, GPIO_AF2_TIM3}}},
     /* ENC0_Z: */ {{}},
@@ -301,7 +310,9 @@ bool board_init() {
     MX_TIM8_Init();
     MX_TIM3_Init();
     MX_TIM4_Init();
+#if !HALL_AB_M0_TEST
     MX_SPI3_Init();
+#endif
     MX_ADC3_Init();
     MX_TIM2_Init();
     MX_TIM5_Init();

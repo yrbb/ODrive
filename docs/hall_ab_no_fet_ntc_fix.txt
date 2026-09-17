@@ -1,0 +1,23 @@
+# 仅适用于已确认两轴均未接 MOS 温度 NTC 的当前硬件。
+# 两轴保持 IDLE，按当前终端的设备变量名 odrv 逐行执行。
+
+odrv.axis0.motor.fet_thermistor.config.enabled = False
+odrv.axis1.motor.fet_thermistor.config.enabled = False
+odrv.clear_errors()
+
+# 等待 2 秒后读取，预期均为 0；如仍有错误，先记录，不进行校准。
+odrv.error
+odrv.axis0.motor.error
+odrv.axis1.motor.error
+
+# 确认无错误后保存，设备会重启，需重新连接。
+odrv.save_configuration()
+
+# 重连并等待启动完成后核对：两个 enabled 均为 False，两个轴仍为 IDLE（1）。
+odrv.axis0.motor.fet_thermistor.config.enabled
+odrv.axis1.motor.fet_thermistor.config.enabled
+odrv.axis0.current_state
+odrv.axis1.current_state
+
+# 禁用检测后 temperature 仍可能显示约 179°C；该值不代表真实 MOS 温度。
+# 当前测试没有 MOS 温度保护，首轮相电流限值保持 5 A。

@@ -1,0 +1,7 @@
+# M0-only bench firmware for the custom 75100 EG3113/INA240A1 board.
+# Copy to tup.config to build; this profile disables M1 power, brake PWM and SPI.
+CONFIG_BOARD_VERSION=v3.6-56V
+CONFIG_DEBUG=false
+CONFIG_DOCTEST=false
+CONFIG_USE_LTO=false
+CONFIG_HALL_AB_M0_TEST=true

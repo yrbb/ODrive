@@ -8,6 +8,9 @@ class Encoder;
 #include "utils.hpp"
 #include <autogen/interfaces.hpp>
 #include "component.hpp"
+#if HALL_AB_M0_TEST
+#include "hall_ab.hpp"
+#endif
 
 
 class Encoder : public ODriveIntf::EncoderIntf {
@@ -44,6 +47,13 @@ public:
         uint16_t sincos_gpio_pin_sin = 3;
         uint16_t sincos_gpio_pin_cos = 4;
 
+#if HALL_AB_M0_TEST
+        hall_ab::Calibration hall_ab_calibration;
+        float hall_ab_calib_max_error = 0.2f; // maximum repeatability error [rad electrical]
+        float hall_ab_max_error = 0.9f; // runtime phase plausibility [rad electrical]
+        float hall_ab_correction_rate = 1.0f; // bounded reference slew [rad/s electrical]
+#endif
+
 
         // custom setters
         Encoder* parent = nullptr;
@@ -76,6 +86,10 @@ public:
     bool run_direction_find();
     bool run_hall_polarity_calibration();
     bool run_hall_phase_calibration();
+#if HALL_AB_M0_TEST
+    bool run_hall_ab_calibration();
+    float get_hall_ab_edge(uint8_t edge, bool reverse);
+#endif
     bool run_offset_calibration();
     void sample_now();
     bool read_sampled_gpio(Stm32Gpio gpio);
@@ -129,6 +143,15 @@ public:
     bool sample_hall_phase_ = false;
     std::array<int, 8> states_seen_count_; // for hall polarity calibration
     std::array<int, 6> hall_phase_calib_seen_count_;
+
+#if HALL_AB_M0_TEST
+    hall_ab::Tracker hall_ab_tracker_;
+    hall_ab::Collector hall_ab_collector_;
+    bool hall_ab_offset_valid_ = false; // only valid in this power/counting session
+    bool hall_ab_calibrating_ = false;
+    bool hall_ab_collecting_ = false;
+    int hall_ab_calibration_direction_ = 1;
+#endif
 
     float sincos_sample_s_ = 0.0f;
     float sincos_sample_c_ = 0.0f;
