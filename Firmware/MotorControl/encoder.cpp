@@ -396,6 +396,10 @@ bool Encoder::run_hall_phase_calibration() {
 }
 
 #if HALL_AB_M0_TEST
+bool Encoder::uses_m1_encoder_port() const {
+    return timer_ == &htim4;
+}
+
 float Encoder::get_hall_ab_edge(uint8_t edge, bool reverse) {
     if (edge >= 6 || !config_.hall_ab_calibration.calibrated) return NAN;
     return reverse ? config_.hall_ab_calibration.reverse[edge] : config_.hall_ab_calibration.forward[edge];
@@ -735,7 +739,7 @@ void Encoder::decode_hall_samples() {
 
 bool Encoder::abs_spi_start_transaction() {
 #if HALL_AB_M0_TEST
-    return false; // Reserved CS pins; reject before touching the shared arbiter.
+    return false; // This bench profile keeps SPI encoder transactions disabled.
 #endif
     if (mode_ & MODE_FLAG_ABS){
         if (Stm32SpiArbiter::acquire_task(&spi_task_)) {
@@ -824,7 +828,7 @@ done:
 
 void Encoder::abs_spi_cs_pin_init(){
 #if HALL_AB_M0_TEST
-    return; // Config setters must not turn CS1/CS2 back into outputs.
+    return; // SPI is disabled for this single-motor bench profile.
 #endif
     // Decode and init cs pin
 #if HW_VERSION_MAJOR == 4
@@ -868,7 +872,7 @@ bool Encoder::update() {
     bool hall_ab_config_valid = true;
     if (mode_ == MODE_HALL_AB) {
         // Freeze one coherent software snapshot before a higher-priority
-        // sampling IRQ can replace it. GPIO capture and TIM2 CNT have a small
+        // sampling IRQ can replace it. GPIO capture and the encoder CNT have a small
         // fixed hardware read skew, but cannot now come from different cycles.
         CRITICAL_SECTION() {
             count_sample = tim_cnt_sample_;

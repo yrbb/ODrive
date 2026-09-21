@@ -2,6 +2,10 @@
 interfaces:
   ODrive.Encoder:
     attributes:
+      hall_ab_uses_m1_port:
+        type: readonly bool
+        c_getter: uses_m1_encoder_port()
+        doc: True for the M0 encoder using PB6/PB7 and TIM4 in this bench build.
       error:
         flags:
           HALL_AB_CALIBRATION_FAILED: null
@@ -50,5 +54,5 @@ valuetypes:
     values:
       HALL_AB:
         value: 3
-        doc: M0 bench prototype. Hall on M0 A/B/Z, incremental AB on CS1/CS2 using
-          TIM2. Brake PWM disabled.
+        doc: M0 bench prototype. Hall on M0 A/B/Z, incremental AB on M1 A/B using
+          TIM4. TIM2 retains the normal brake resistor PWM.

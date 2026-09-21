@@ -683,13 +683,17 @@ extern "C" int main(void) {
             || (odrv.config_.enable_uart_c && !uart_c);
 
 #if HALL_AB_M0_TEST
-    // Fixed bench wiring. Do not let a saved generic pin mode steal TIM2.
-    odrv.config_.enable_brake_resistor = false;
-    odrv.config_.gpio_modes[7] = ODrive::GPIO_MODE_ENC0;
-    odrv.config_.gpio_modes[8] = ODrive::GPIO_MODE_ENC0;
+    // Fixed bench wiring, including overrides for the previous TIM2 profile.
+    // ENC1 selects PB6/PB7 AF2; the M0 encoder object owns that TIM4 counter.
+    odrv.config_.gpio_modes[7] = ODrive::GPIO_MODE_DIGITAL;
+    odrv.config_.gpio_modes[8] = ODrive::GPIO_MODE_DIGITAL;
     odrv.config_.gpio_modes[9] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
     odrv.config_.gpio_modes[10] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
     odrv.config_.gpio_modes[11] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
+    odrv.config_.gpio_modes[12] = ODrive::GPIO_MODE_ENC1;
+    odrv.config_.gpio_modes[13] = ODrive::GPIO_MODE_ENC1;
+    odrv.config_.gpio_modes[14] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
+    axes[1].encoder_.config_.use_index = false;
     axes[0].config_.enable_step_dir = false;
     axes[1].config_.enable_step_dir = false;
     axes[0].controller_.config_.load_encoder_axis = 0;

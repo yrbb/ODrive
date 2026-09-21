@@ -5,6 +5,7 @@ See docs/hall_ab_m0.md. Use this checkout's odrive package and hall_ab firmware.
 No hardware is accessed on import or --help.
 """
 import argparse
+import concurrent.futures
 import math
 import threading
 import time
@@ -32,7 +33,9 @@ def arguments():
                         help="electrical rad, below 0.5; omitted keeps the device's calibration tolerance")
     parser.add_argument("--bus-min", type=positive, required=True, help="DC undervoltage trip, V")
     parser.add_argument("--bus-max", type=positive, required=True, help="DC overvoltage trip, V")
-    parser.add_argument("--regen-current", type=float, default=0.0, help="allowed current INTO supply, A; default 0 (no brake resistor)")
+    parser.add_argument("--regen-current", type=float, default=0.0, help="net current INTO supply trip limit, A; default 0")
+    parser.add_argument("--brake-resistance", type=positive,
+                        help="ohm; enable the connected brake resistor and set max_regen_current=0; omitted preserves brake settings")
     parser.add_argument("--timeout", type=positive, default=240.0, help="calibration timeout, seconds")
     args = parser.parse_args()
     if args.cpr <= 0 or args.pole_pairs <= 0:
@@ -80,11 +83,17 @@ def run(args):
     def connect(serial):
         # The legacy find_any timeout implementation is unreliable. Bound
         # discovery with its supported cancellation event instead.
-        cancellation = fibre.Event()
-        timer = threading.Timer(30.0, cancellation.set)
+        if hasattr(fibre, "Event"):
+            cancellation = fibre.Event()
+            cancel, cancelled = cancellation.set, cancellation.is_set
+        else:
+            # Newer odrive/Fibre releases accept a Future instead of Event.
+            cancellation = concurrent.futures.Future()
+            cancel, cancelled = cancellation.cancel, cancellation.done
+        timer = threading.Timer(30.0, cancel)
         timer.start()
         try:
-            while not cancellation.is_set():
+            while not cancelled():
                 device = odrive.find_any(serial_number=serial, cancellation_token=cancellation)
                 if device is None:
                     break
@@ -99,6 +108,8 @@ def run(args):
                     # Discovery may briefly still contain the old rebooted object.
                     time.sleep(0.05)
             raise TimeoutError("ODrive discovery timed out")
+        except concurrent.futures.CancelledError:
+            raise TimeoutError("ODrive discovery timed out") from None
         finally:
             timer.cancel()
 
@@ -117,6 +128,9 @@ def run(args):
     def save_and_reconnect(expected, edges=None):
         nonlocal device
         old_device = device
+        # Fibre clears a lost object's class to EmptyInterface. Keep its loss
+        # notification before saving, instead of dereferencing removed properties.
+        lost_signal = getattr(old_device, "_on_lost", None)
         try:
             if not old_device.save_configuration():
                 raise RuntimeError("save_configuration failed")
@@ -124,6 +138,8 @@ def run(args):
             pass  # Saving intentionally reboots this firmware.
 
         def disconnected():
+            if lost_signal is not None:
+                return lost_signal.done()
             try:
                 _ = old_device.vbus_voltage
                 return False
@@ -145,6 +161,11 @@ def run(args):
     try:
         # Attribute check deliberately fails before changing an older firmware.
         _ = device.axis0.encoder.hall_ab_calibrated
+        if not getattr(device.axis0.encoder, "hall_ab_uses_m1_port", False):
+            raise RuntimeError("This script requires M0 Hall + M1 AB firmware (TIM4), not the older CS1/CS2 wiring")
+        # The stock host enum omits this local firmware extension. The routing
+        # marker above verifies the profile that defines HALL_AB as mode 3.
+        hall_ab_mode = getattr(e, "ENCODER_MODE_HALL_AB", 3)
         for axis in (device.axis0, device.axis1):
             axis.requested_state = e.AXIS_STATE_IDLE
         wait_until(lambda: all(axis.current_state == e.AXIS_STATE_IDLE
@@ -152,7 +173,10 @@ def run(args):
         if not args.bus_min < device.vbus_voltage < args.bus_max:
             raise RuntimeError("Measured bus voltage is outside the selected trip limits")
         device.clear_errors()
-        device.config.enable_brake_resistor = False
+        if args.brake_resistance is not None:
+            device.config.brake_resistance = args.brake_resistance
+            device.config.max_regen_current = 0.0
+            device.config.enable_brake_resistor = True
         device.config.dc_bus_undervoltage_trip_level = args.bus_min
         device.config.dc_bus_overvoltage_trip_level = args.bus_max
         device.config.dc_max_negative_current = -args.regen_current
@@ -166,7 +190,7 @@ def run(args):
         axis.controller.config.load_encoder_axis = 0
         axis.motor.config.pre_calibrated = False
         axis.encoder.config.pre_calibrated = False
-        axis.encoder.config.mode = e.ENCODER_MODE_HALL_AB
+        axis.encoder.config.mode = hall_ab_mode
         axis.encoder.config.cpr = args.cpr
         axis.encoder.config.use_index = False
         axis.encoder.config.hall_polarity_calibrated = False
@@ -189,14 +213,17 @@ def run(args):
         if args.current_control_bandwidth is not None:
             axis.motor.config.current_control_bandwidth = args.current_control_bandwidth
         expected = {
-            "config.enable_brake_resistor": False,
+            "config.enable_brake_resistor": device.config.enable_brake_resistor,
+            "config.brake_resistance": device.config.brake_resistance,
+            "config.max_regen_current": device.config.max_regen_current,
             "config.dc_bus_undervoltage_trip_level": args.bus_min,
             "config.dc_bus_overvoltage_trip_level": args.bus_max,
             "config.dc_max_negative_current": -args.regen_current,
             "axis0.config.enable_step_dir": False,
             "axis0.config.enable_sensorless_mode": False,
             "axis0.controller.config.load_encoder_axis": 0,
-            "axis0.encoder.config.mode": e.ENCODER_MODE_HALL_AB,
+            "axis0.encoder.config.mode": hall_ab_mode,
+            "axis0.encoder.hall_ab_uses_m1_port": True,
             "axis0.encoder.config.cpr": args.cpr,
             "axis0.encoder.config.use_index": False,
             "axis0.encoder.config.pre_calibrated": False,

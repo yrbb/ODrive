@@ -1,5 +1,6 @@
 """Host-only checks of calibration sequencing and failure handling; no USB."""
 import contextlib
+import concurrent.futures
 import copy
 import io
 import threading
@@ -20,7 +21,7 @@ def axis():
         controller=types.SimpleNamespace(config=types.SimpleNamespace(), error=0),
         motor=types.SimpleNamespace(config=types.SimpleNamespace(pre_calibrated=False, current_control_bandwidth=250), error=0, is_calibrated=True),
         encoder=types.SimpleNamespace(config=types.SimpleNamespace(pre_calibrated=False, direction=1, hall_polarity=0, hall_ab_calib_max_error=0.25),
-            error=0, hall_ab_calibrated=False, is_ready=True, hall_ab_hall_direction=1,
+            error=0, hall_ab_calibrated=False, hall_ab_uses_m1_port=True, is_ready=True, hall_ab_hall_direction=1,
             hall_ab_calib_spread=0.01, get_hall_ab_edge=lambda edge, reverse: edge * 1.047),
         current_state=1, requested_state=1, error=0, watchdog_feed=lambda: None)
 
@@ -28,7 +29,8 @@ def axis():
 class Board:
     def __init__(self):
         self.axis0, self.axis1 = axis(), axis()
-        self.config = types.SimpleNamespace()
+        self.config = types.SimpleNamespace(enable_brake_resistor=False, brake_resistance=2.0,
+                                            max_regen_current=0.2)
         # The firmware exports uptime, but not its internal fully_booted flag.
         self.system_stats = types.SimpleNamespace(uptime=2000)
         self.error = 0
@@ -37,10 +39,14 @@ class Board:
         self.next_boot = None
         self.corrupt_save = None
         self.calibration_requests = []
+        self._on_lost = concurrent.futures.Future()
+        self.empty_on_loss = False
 
     @property
     def vbus_voltage(self):
         if self.lost:
+            if self.empty_on_loss:
+                raise AttributeError("'EmptyInterface' object has no attribute 'vbus_voltage'")
             raise Lost()
         return 24.0
 
@@ -63,14 +69,23 @@ class Board:
             if self.corrupt_save:
                 self.corrupt_save(next_boot)
         self.lost = True
+        self._on_lost.set_result(None)
         raise Lost()
 
 
 class CalibrationTests(unittest.TestCase):
     def exercise(self, failed=False, pending_boot=False, delayed_ready=False, transport_failure=None,
                  corrupt_first=None, corrupt_final=None, failed_stage=4, silent_stop_stage=None,
-                 calibration_options=False):
+                 calibration_options=False, brake_resistance=None, initial_brake=False, m1_port=True,
+                 modern_fibre=False, empty_on_loss=False):
         boards = [Board(), Board(), Board()]
+        for board in boards:
+            board.empty_on_loss = empty_on_loss
+        boards[0].config.enable_brake_resistor = initial_brake
+        if m1_port is None:
+            del boards[0].axis0.encoder.hall_ab_uses_m1_port
+        else:
+            boards[0].axis0.encoder.hall_ab_uses_m1_port = m1_port
         for i in range(2):
             boards[i].next_boot = boards[i + 1]
         boards[0].corrupt_save = corrupt_first
@@ -88,9 +103,17 @@ class CalibrationTests(unittest.TestCase):
             "fibre": types.SimpleNamespace(Event=threading.Event, ObjectLostError=Lost),
             "odrive.utils": types.SimpleNamespace(dump_errors=lambda dev: None,
                                                     get_serial_number_str_sync=lambda dev: "ABCD")}
+        if modern_fibre:
+            del modules['fibre'].Event
+            del enums.ENCODER_MODE_HALL_AB
+            def modern_find(**kw):
+                self.assertIsInstance(kw['cancellation_token'], concurrent.futures.Future)
+                return remaining.pop(0)
+            modules['odrive'].find_any = modern_find
         remaining = list(boards)
         args = types.SimpleNamespace(serial=None, cpr=16384, pole_pairs=20, calibration_current=2,
             current_limit=3, bus_min=20, bus_max=28, regen_current=0, resistance_calib_max_voltage=2, timeout=10,
+            brake_resistance=brake_resistance,
             current_control_bandwidth=100 if calibration_options else None,
             hall_calib_max_error=0.3 if calibration_options else None)
 
@@ -143,12 +166,50 @@ class CalibrationTests(unittest.TestCase):
 
         with patch.dict("sys.modules", modules), patch.object(setup_hall_ab, "wait_until", wait), \
                 contextlib.redirect_stdout(io.StringIO()):
-            if failed or transport_failure or corrupt_first or corrupt_final or silent_stop_stage:
+            if failed or transport_failure or corrupt_first or corrupt_final or silent_stop_stage or not m1_port:
                 with self.assertRaises(transport_failure or RuntimeError):
                     setup_hall_ab.run(args)
             else:
                 setup_hall_ab.run(args)
         return boards
+
+    def test_empty_interface_after_save_reconnects_before_calibration(self):
+        boards = self.exercise(empty_on_loss=True)
+        self.assertEqual(boards[1].calibration_requests, [4, 12, 7, 13])
+        self.assertTrue(boards[2].axis0.encoder.config.pre_calibrated)
+
+    def test_modern_fibre_future_cancellation_and_local_mode(self):
+        boards = self.exercise(modern_fibre=True, empty_on_loss=True)
+        self.assertEqual(boards[1].calibration_requests, [4, 12, 7, 13])
+        self.assertTrue(boards[2].axis0.encoder.config.pre_calibrated)
+
+    def test_brake_option_enables_dissipation_and_survives_both_reboots(self):
+        boards = self.exercise(brake_resistance=1.5)
+        for board in boards:
+            self.assertTrue(board.config.enable_brake_resistor)
+            self.assertEqual(board.config.brake_resistance, 1.5)
+            self.assertEqual(board.config.max_regen_current, 0)
+
+    def test_omitted_brake_option_preserves_existing_dissipation(self):
+        boards = self.exercise(initial_brake=True)
+        for board in boards:
+            self.assertTrue(board.config.enable_brake_resistor)
+            self.assertEqual(board.config.brake_resistance, 2.0)
+            self.assertEqual(board.config.max_regen_current, 0.2)
+
+    def test_brake_disabled_by_old_firmware_after_reboot_prevents_motion(self):
+        boards = self.exercise(brake_resistance=2.0, corrupt_first=lambda board:
+                               setattr(board.config, "enable_brake_resistor", False))
+        self.assertEqual(boards[1].calibration_requests, [])
+        self.assertEqual(boards[1].saved, [])
+
+    def test_wrong_or_legacy_wiring_firmware_rejected_before_configuration(self):
+        for marker in (False, None):
+            with self.subTest(marker=marker):
+                boards = self.exercise(m1_port=marker, brake_resistance=2.0)
+                self.assertFalse(boards[0].config.enable_brake_resistor)
+                self.assertEqual(boards[0].saved, [])
+                self.assertEqual(boards[0].calibration_requests, [])
 
     def test_calibration_options_are_saved_and_restored(self):
         boards = self.exercise(calibration_options=True)

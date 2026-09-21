@@ -1,11 +1,11 @@
 # hall_ab 固件：M0 / axis0，20 极对，MT6835 16384 CPR，28 V 空载台架初始配置。
 # 两轴均处于 IDLE 时设置；使用当前分支的 odrivetool 和枚举。
 # KT 暂按相电流峰值定义；若厂家单位是 Nm/Arms，torque_constant 改为 1.21908。
-# 母线正向 2 A 要求电源可持续提供至少 2 A；26~30 V 需符合电源端口允许范围。
-# 2026-09-15：本台架通过全部校准，回灌门限 -0.1 A、电流环带宽 100 rad/s、边沿容差 0.3 rad。
-# 后续运行验证：-0.1 A 门限仍会被采样噪声触发，此文件不是完整速度范围的已验证配置。
-# 请参阅 analysis/hall_ab_adc_noise_20260915.md；不能仅为消错而放宽到超过电源能力的回灌门限。
-# 回灌门限和过压 30 V 仅触发停机，不吸收能量、不钳位母线电压；此验证不覆盖带载制动。
+# 2026-09-17：M0 Hall + M1 AB/TIM4；制动电阻恢复，以下按此前 2 ohm 配置。
+# 仅在确认电阻实际连接、完成新接线并刷入对应固件后使用。
+# 2026-09-18 实板在约 30.2 V、3 A 校准电流下通过；本 28 V / 5 A 模板不是当次参数。
+# 旧 CS 接线的标定/空载结果见 analysis/hall_ab_adc_noise_20260915.md。
+# 相电流上限 5 A；母线正向/负向门限 +80/-5 A 沿用用户指定值。
 # 用户确认当前板上两轴均未接 MOS 温度 NTC，因此禁用这两路温度检测。
 
 dev0.axis0.motor.fet_thermistor.config.enabled = False
@@ -16,7 +16,7 @@ dev0.axis0.motor.config.calibration_current = 5
 dev0.axis0.motor.config.resistance_calib_max_voltage = 4
 dev0.axis0.motor.config.motor_type = 0
 dev0.axis0.motor.config.current_lim = 5
-dev0.axis0.motor.config.current_lim_margin = 8
+dev0.axis0.motor.config.current_lim_margin = 3
 dev0.axis0.motor.config.requested_current_range = 60
 dev0.axis0.motor.config.current_control_bandwidth = 100
 dev0.axis0.motor.config.torque_constant = 1.72404
@@ -67,13 +67,13 @@ dev0.axis0.config.startup_homing = False
 dev0.axis0.config.startup_closed_loop_control = False
 dev0.axis0.config.enable_watchdog = False
 
-dev0.config.enable_brake_resistor = False
+dev0.config.enable_brake_resistor = True
 dev0.config.brake_resistance = 2.0
 dev0.config.enable_dc_bus_overvoltage_ramp = False
 dev0.config.dc_bus_undervoltage_trip_level = 26
 dev0.config.dc_bus_overvoltage_trip_level = 30
-dev0.config.dc_max_positive_current = 2
-dev0.config.dc_max_negative_current = -0.1
+dev0.config.dc_max_positive_current = 80
+dev0.config.dc_max_negative_current = -5
 dev0.config.max_regen_current = 0
 
 # 以上为首次校准前的配置；已有有效标定后，不要再次整份执行以免清除标定标记。

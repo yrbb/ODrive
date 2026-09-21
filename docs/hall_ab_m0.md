@@ -1,10 +1,12 @@
 # M0 Hall + AB 台架原型（hall_ab 分支）
 
-本分支把 CS1/CS2 交给 TIM2 做 AB 四倍频硬件计数，M0 原编码器口接三路 Hall。仅用于当前 75100/EG3113/INA240A1 自定义板、`v3.6-56V` 构建的单电机验证。固件已刷入当前台架并完成标定和部分空载测试；尚未通过完整速度范围、带载或电气信号质量验收。2026-09-15 的 ADC 噪声排查及当前限制见 [实测记录](../analysis/hall_ab_adc_noise_20260915.md)。
+本分支现使用 **M0 Hall 接口接 UVW、M1 编码器接口接 AB（PB6/PB7、TIM4）**，M0 三相驱动电机，TIM2 恢复原制动电阻 PWM。仅用于当前 75100/EG3113/INA240A1 自定义板、`v3.6-56V` 构建的单电机验证，M1 功率输出继续禁用。
+
+2026-09-17 接线迁移前的版本已提交为 `c979bf3f`；它使用 CS1/CS2 和 TIM2，并禁用了制动。2026-09-15 的标定与空载测试均属于该旧布线，见 [实测记录](../analysis/hall_ab_adc_noise_20260915.md)。2026-09-18 新 M1 AB / 恢复制动固件已烧录，在实际约 30.2 V、3 A 校准电流、5 A 运行限流、2 Ω 耗散开启条件下完成四阶段校准及保存重启回读。5 A 校准尝试曾触发相电流保护，尚未重测速度/力矩闭环。见 [本次实测](../analysis/hall_ab_m1_calibration_20260918.md)；迁移实现见 [实现记录](../analysis/hall_ab_m1_port_implementation.md)。
 
 当前电机参数已由用户确认：**MT6835，16384 CPR，20 极对**。这里的 CPR 是 AB 四倍频后的每编码器机械圈计数，配置直接填 16384，不再乘 4；等效每圈 4096 个 AB 信号周期。电机引出 A/B 和三路 UVW Hall，没有引出 Z 或 SPI。本次参数确认只更新说明和主机测试参数，不改变固件控制算法。
 
-Hall+AB 现在必须通过 `CONFIG_HALL_AB_M0_TEST=true` 显式启用，配置示例为 `Firmware/tup.config.hall_ab`。关闭或省略该选项会恢复稳定基线的控制路径、原通信接口及 NVM 版本 1；这种普通构建需要原来的硬件接线，不能用于本文的 CS1/CS2 接法。当前工作区的 `Firmware/tup.config` 已启用原型选项。
+Hall+AB 现在必须通过 `CONFIG_HALL_AB_M0_TEST=true` 显式启用，配置示例为 `Firmware/tup.config.hall_ab`。关闭或省略该选项会恢复稳定基线的控制路径、原通信接口及 NVM 版本 1；这种普通构建需要原来的硬件接线，不能用于本文的 M0 Hall + M1 AB 融合接法。当前工作区的 `Firmware/tup.config` 已启用原型选项。
 
 ## 接线
 
@@ -12,8 +14,8 @@ Hall+AB 现在必须通过 `CONFIG_HALL_AB_M0_TEST=true` 显式启用，配置�
 
 | 电机针号 / 信号 | 驱动板连接 | MCU / 用途 |
 |---|---|---|
-| 1 / A+ | SPI 口 CS1 | PA15 / TIM2_CH1 |
-| 3 / B+ | SPI 口 CS2 | PB3 / TIM2_CH2 |
+| 1 / A+ | M1 Hall/编码器口原 A | PB6 / AF2 / TIM4_CH1 |
+| 3 / B+ | M1 Hall/编码器口原 B | PB7 / AF2 / TIM4_CH2 |
 | 9 / Hall-U | M0 Hall 口原 A | PB4 / Hall bit 0 |
 | 7 / Hall-V | M0 Hall 口原 B | PB5 / Hall bit 1 |
 | 8 / Hall-W | M0 Hall 口原 Z | PC9 / Hall bit 2；不再是 index |
@@ -22,21 +24,21 @@ Hall+AB 现在必须通过 `CONFIG_HALL_AB_M0_TEST=true` 显式启用，配置�
 | 5、6 / RTC+、RTC− | 本原型未接入 | 温度信号不能按数字编码器信号处理 |
 | 2、4、10 / NC | 不接 | — |
 
-两路 AB 共用两个片选引脚，不使用 PC10/SCK、PC11/MISO、PC12/MOSI。断开原 SPI 外设；没有 Z 搜索。PA13/PA14 的 SWD 保留，PB3 不可同时用于 SWO。
+M1 第三根信号线（原 Z/Hall，PC15）空置，没有 Z 搜索。PA15/PB3 已不承担 AB，启动固定为数字输入；本轮仍保持 SPI 初始化与事务关闭。PA13/PA14 的 SWD 保留。M1 接口的物理针序按板子原理图确认；Hall 输入级若有 RC 或电平转换，需核对 AB 带宽，不能只按 MCU AF 映射判断。
 
 图纸中的 5V 是供电定义，不能由此推断 A/B/Hall 输出电平或输出类型。接板前实测并核对现有输入电路；必要时加合适的电平转换、上拉和信号整形。本固件给 Hall 输入开启 MCU 上拉，不能替代长线接口电路。
 
 ## 固件实际行为
 
-- TIM2：PA15/PB3、AF1、TI12、四倍频、输入滤波 4、ARR=65535。虽然 TIM2 支持更宽计数，本原型沿用既有 16 位快照差分；双向回绕已测试。
+- TIM4：PB6/PB7、AF2、TI12、四倍频、输入滤波 4、ARR=65535。由 axis0.encoder 独占，继续使用原有 16 位快照差分。axis1.encoder 的计数后端移到闲置 TIM3，防止其初始化、index 或 set_linear_count 改写 M0 的 TIM4；axis1 不再代表 M1 接口反馈。
 - M0 保留原计数、位置/速度 PLL；Hall 只建立和校正 FOC 电角度，纠偏不重置位置计数。A/B、Hall 顺序的方向组合由台架校准识别。
 - 上电在 IDLE 连续取得 3 次相同合法 Hall 状态后，以该扇区的校准中心建立电角度；没有主动寻找角度的转动。实际运动发生后，利用 Hall 边沿和 AB 位移缓慢修正初始误差。
 - Hall 参考使用正、反方向各 6 个边沿，保留方向相关的迟滞差异。默认纠偏速度上限 1 电 rad/s；超出 0.9 电 rad 的边沿误差、非法跳变、部分卡死故障触发编码器错误并立即解除电机使能。另用未经相位纠偏的 AB 位移核对整电周期行程，避免低速持续丢计数被 Hall 纠偏掩盖；参考建立后，单帧 AB 位移达到 90° 电角度也报错。
 - M1 的功率输出被禁用，`Motor::arm()` 也拒绝 M1。最早 GPIO 初始化中将 M1 高侧 PC6/7/8 固定为低，低侧 PA7/PB0/PB1 固定为高（EG3113 LIN 低有效），后续不再切到 TIM8 AF。仍保留 axis1 和 TIM8，因为既有 ADC/PWM 采样时序依赖 TIM8。
-- 制动电阻 PWM 完全禁用，PB10/PB11 固定为原电路的关闭电平，制动路径不再写 TIM2。运行时把 `enable_brake_resistor` 改回 true 也不能恢复制动，并会阻止使能电机。母线过压/回灌检测仍然存在。
-- SPI 初始化和编码器 CS 输出初始化被屏蔽；传输在编码器调用入口拒绝，原 SPI 仲裁器完全保留。EG3113 不支持的故障寄存器读取在 `get_drv_fault()` 和轴进入 IDLE 的入口返回无效哨兵值。Step/Dir、sensorless、M0 使用 axis1 编码器均不支持。
+- TIM2 恢复稳定基线的 PWM 初始化及 PB10/PB11（CH3/CH4）复用；最早 GPIO 初始化先保持桥臂关闭电平。原制动使能、停机、死区、95% 占空比限制、耗散估算和母线保护计算全部恢复，启动不再强制关闭 enable_brake_resistor。M0 仍受原 brake_resistor_armed 联锁保护。
+- SPI 初始化和编码器 CS 输出初始化被屏蔽；传输在编码器调用入口拒绝，原 SPI 仲裁器完全保留。EG3113 不支持的故障寄存器读取在 `get_drv_fault()` 和轴进入 IDLE 的入口返回无效哨兵值。Step/Dir、sensorless、跨轴 load_encoder_axis 均不支持；M0 直接读 TIM4，load_encoder_axis 仍为 0。
 - 每次启动强制关闭自动电机校准、index 搜索、offset 校准、homing 和自动闭环。闭环测试需主机明确发出指令。
-- 当前测试构建关闭 Flash 预取并保留两级缓存，以降低 STM32F405 的 ADC 内部噪声。三/四点采样仅用于诊断，已全部撤回，最终保留原单次 ADC 采样及原控制/保护算法。−0.1 A 回灌门限无法覆盖本台架的运行采样波动；−2 A 门限已作部分空载测试。用户随后指定与旧版一致的母线 +80/−5 A，已完成双向 2 turn/s 空载短测；3 turn/s 升速时触发相电流保护，仍未通过。当前参数见 [台架参数增量](hall_ab_28v_tested_settings.txt)。门限不能代替实际耗散或证明电源的持续回灌能力。
+- 当前测试构建继续关闭 Flash 预取并保留两级缓存，原单次 ADC 采样与控制算法保持不变。旧 CS 原型在 +80/−5 A 下已完成双向 2 turn/s 短测，升向 3 turn/s 时相电流保护仍会触发；恢复耗散并不构成该故障已修复的证据。新布线的配置增量见 [M1 AB + 制动参数](hall_ab_m1_ab_28v_config.txt)，旧 [已测试参数](hall_ab_28v_tested_settings.txt) 仅作为历史记录。
 
 这里的“静止初始化”不等于精确绝对角度。理想等宽 Hall 扇区中心仍有 ±30° 电角度的不确定性，20 极对对应 ±1.5° 机械角；实际由标定扇区宽度和迟滞决定。带载使能时不能保证完全没有位移。也不能恢复掉电前的机械绝对位置或多圈位置。若验收要求是重载下使能也绝对不动，这一方案不能仅靠 Hall+AB 保证。
 
@@ -46,13 +48,13 @@ Hall+AB 现在必须通过 `CONFIG_HALL_AB_M0_TEST=true` 显式启用，配置�
 
 增加了两组 Hall 边沿及其 CPR、极对数、方向、极性元数据，当前 NVM 配置版本为 **3**。版本 2 是前一轮原型；第二次复核修正了标定重复偏差统计，因此也必须使旧算法接受的 Hall 表失效。**刷入后，版本 1/2 的配置会失效并回到默认值**，必须重新设置母线保护、电流、控制器参数并重新台架校准；不要直接整份恢复旧配置或旧的 `pre_calibrated` 标记。返回旧固件也需要重新配置。
 
-以上版本 3 仅适用于原型构建，普通构建保持版本 1 和原 `Encoder::Config_t` 布局。最小侵入调整没有再次改变原型保存结构，已有版本 3 的有效表仍可读取。两种构建之间切换不能直接共用已写入 Flash 的配置。保留原稳定调参结果时，应从已核实的记录逐项恢复电流、母线保护和控制器参数，再重新标定传感器。
+以上版本 3 仅适用于原型构建，普通构建保持版本 1 和原 `Encoder::Config_t` 布局。最小侵入调整没有再次改变原型保存结构，已有版本 3 的有效表仍可读取。本次仅迁移定时器资源并新增只读接线标识，未改变 Config_t 或 NVM 版本。旧版保存的制动禁用值仍会被保留，必须明确配置电阻与启用状态；迁移后需要核对方向和 Hall 边沿并完成台架校准，旧表能加载不等于新接线已验收。两种构建之间切换不能直接共用已写入 Flash 的配置。保留原稳定调参结果时，应从已核实的记录逐项恢复电流、母线保护和控制器参数，再重新标定传感器。
 
 必须使用本分支的 Python 工具和枚举（`ENCODER_MODE_HALL_AB=3`）。目前只有 M0 的 INCREMENTAL（手动量 CPR）和 HALL_AB 用于此布线；切换模式需要保存并重启。
 
 ## 台架校准
 
-1. 先检查线路，M0 可自由连续正反转，母线具备测试所需的回灌处理能力。本原型没有制动耗能能力；电源不能吸收回灌时，先采用低速、轻载验证。
+1. 先检查线路，M0 可自由连续正反转，母线具备测试所需的回灌处理能力。确认制动电阻实际连接且阻值/功率合适；未接电阻时保持制动禁用。开启功能不能代替验证耗散硬件。
 2. 当前 MT6835 的 **CPR 填 16384，极对数填 20**。在 IDLE 手转编码器轴一整圈，核对 `axis0.encoder.shadow_count` 增量绝对值约为 16384，作为接线和计数检查。涉及减速器时要区分编码器轴和输出轴。若此前按 4096 或其他 CPR 校准，必须按 16384 完整重跑校准；更改 CPR 后旧 Hall 表的元数据不再匹配。
 3. 运行 `python3 tools/setup_hall_ab.py --help`。实际执行脚本会让电机旋转；不应在受限机构上运行。参数没有预设通用的电流/电压值，填写本台架确定的数值：
 
@@ -62,14 +64,15 @@ python3 tools/setup_hall_ab.py \
   --calibration-current "$CALIBRATION_CURRENT_A" --current-limit "$CURRENT_LIMIT_A" \
   --resistance-calib-max-voltage "$RESISTANCE_TEST_MAX_V" \
   --bus-min "$BUS_MIN_V" --bus-max "$BUS_MAX_V" \
-  --regen-current "$ALLOWED_REGEN_A"
+  --regen-current "$ALLOWED_REGEN_A" \
+  --brake-resistance "$BRAKE_RESISTANCE_OHM"
 ```
 
-以上 shell 变量均需先设置；不提供可误用的通用电压/电流。`--regen-current` 是允许流入电源的正数安培值，默认 0；太小可能触发回灌保护，不能为了避免报错而超过电源能力。脚本在校准期间启用 2 秒设备 watchdog，并在每次状态轮询时喂狗；通信中断后由固件解除使能。确认回到 IDLE 后关闭 watchdog 再保存重启；正式闭环测试需要重新配置并持续喂狗。
+以上 shell 变量均需先设置（BRAKE_RESISTANCE_OHM 为已连接电阻的实测阻值）；不提供可误用的通用电压/电流。`--brake-resistance` 为正数 Ω，提供时启用耗散并设置 max_regen_current=0，省略则保留设备已有的制动配置。脚本会在两次保存重启后核对启用状态、阻值和 max_regen_current，不再强制关闭耗散。`--regen-current` 是耗散补偿后的负母线电流跳闸绝对值，默认 0；太小可能触发回灌保护，不能为了避免报错而超过电源能力。脚本在校准期间启用 2 秒设备 watchdog，并在每次状态轮询时喂狗；通信中断后由固件解除使能。确认回到 IDLE 后关闭 watchdog 再保存重启；正式闭环测试需要重新配置并持续喂狗。
 
-可选 `--current-control-bandwidth`（rad/s）与 `--hall-calib-max-error`（电 rad，必须小于 0.5）在省略时保留设备当前值，设置后也会跨重启回读核对。2026-09-15 的当前 28 V / M0 / 20 极对台架实测通过值为 `--regen-current 0.1 --current-control-bandwidth 100 --hall-calib-max-error 0.3`，校准电流及电流限值均为 5 A。该结果只覆盖台架标定，不代表电源已验证可吸收带载制动能量。详细记录见 [USB/ST-Link 实测报告](../analysis/hall_ab_usb_calibration_20260915.md)。
+可选 `--current-control-bandwidth`（rad/s）与 `--hall-calib-max-error`（电 rad，必须小于 0.5）在省略时保留设备当前值，设置后也会跨重启回读核对。2026-09-15 的旧 CS 接线、无制动 28 V / M0 / 20 极对台架实测通过值为 `--regen-current 0.1 --current-control-bandwidth 100 --hall-calib-max-error 0.3`，校准电流及电流限值均为 5 A。该结果只覆盖台架标定，不代表电源已验证可吸收带载制动能量。详细记录见 [USB/ST-Link 实测报告](../analysis/hall_ab_usb_calibration_20260915.md)。
 
-脚本流程：等待本固件启动完成后才更新的 `system_stats.uptime > 0` 并进入 IDLE → 写模式和台架参数 → 保存重启并再次等待启动完成/IDLE，逐项回读关键参数 → 电机 R/L 校准 → Hall 极性校准 → AB 方向/电角度 offset 校准 → 正反 Hall 边沿校准 → 等待标定后的三次稳定采样，检查全部结果 → 保存预校准标记并重启 → 回读关键参数、标定标记及全部 12 个 Hall 边沿，检查静止 ready 且仍为 IDLE。内部 `fully_booted` 标志没有导出为 USB 属性。固件即使保存失败也可能重启，因此重连成功不能代替回读；首次回读失败时脚本不会发出校准运动指令。
+脚本首先要求 axis0.encoder.hall_ab_uses_m1_port=True，旧 CS 固件或缺少该标识会在修改配置前被拒绝。脚本流程：等待本固件启动完成后才更新的 `system_stats.uptime > 0` 并进入 IDLE → 写模式和台架参数 → 保存重启并再次等待启动完成/IDLE，逐项回读关键参数 → 电机 R/L 校准 → Hall 极性校准 → AB 方向/电角度 offset 校准 → 正反 Hall 边沿校准 → 等待标定后的三次稳定采样，检查全部结果 → 保存预校准标记并重启 → 回读关键参数、标定标记及全部 12 个 Hall 边沿，检查静止 ready 且仍为 IDLE。内部 `fully_booted` 标志没有导出为 USB 属性。固件即使保存失败也可能重启，因此重连成功不能代替回读；首次回读失败时脚本不会发出校准运动指令。
 
 这四个校准阶段由脚本逐个请求已有状态（4、12、7、13），每阶段等待完成并检查错误，共用总超时。返回 IDLE 后还分别确认电机已校准、Hall 极性已校准、offset 参考 ready 且方向合法、Hall 表已生成；取消或未完成时即使没有错误位，也停止后续阶段。固件的 `FULL_CALIBRATION_SEQUENCE` 已恢复原版任务链，不能替代此脚本完成 Hall+AB 标定。扫描距离通过原有 `calib_scan_distance` 参数设置，原 offset 扫描、方向判断和平均公式保留，额外检查与参考发布仅在 Hall+AB 分支执行。
 
@@ -79,12 +82,13 @@ python3 tools/setup_hall_ab.py \
 
 ## 测试观察与验收
 
-在 16384 CPR、20 极对下，每计数为 0.02197° 机械角、0.43945° 电角。若编码器轴最高为 250 rpm，四倍频计数率约 68267 次/秒，8 kHz 控制周期平均读取 8.53 个计数的增量。AB 边沿由 TIM2 硬件累计，不增加逐边沿 CPU 中断；现有 16 位差分适用于这一连续采样工况，实际执行时间仍需测量。
+在 16384 CPR、20 极对下，每计数为 0.02197° 机械角、0.43945° 电角。若编码器轴最高为 250 rpm，四倍频计数率约 68267 次/秒，8 kHz 控制周期平均读取 8.53 个计数的增量。AB 边沿由 TIM4 硬件累计，不增加逐边沿 CPU 中断；现有 16 位差分适用于这一连续采样工况，实际执行时间仍需测量。
 
 在本分支的 `odrivetool` 中读取：
 
 ```python
 a = odrv0.axis0
+a.encoder.hall_ab_uses_m1_port       # 本版应为 True；axis1 应为 False
 a.encoder.hall_state                 # 原始三位 Hall
 a.encoder.shadow_count              # 连续 AB 计数
 a.encoder.hall_ab_calibrated         # 保存的标定表已生成
@@ -101,7 +105,7 @@ dump_errors(odrv0)
 
 首轮按以下顺序验证：
 
-1. 不使能功率，手转确认计数、正反向、16 位回绕和 6 个合法 Hall 状态。确认原 SPI 时钟及制动 PWM 不再输出，M1 不输出 PWM。
+1. 不使能功率，手转确认计数、正反向、16 位回绕和 6 个合法 Hall 状态。确认 TIM4 只由 M0 使用、M1 功率脚保持关闭、PA15/PB3 不再驱动。按当前配置核对制动浮空状态与受控 PWM，验证 PB10/PB11 的关闭电平、死区和原联锁。
 2. 台架完成校准，检查每个边沿的正反差、重复偏差、每圈计数。未通过前不要增加电流硬顶。
 3. 断电后换不同停角再上电，确认不发生校准转动，自动进入 IDLE，Hall 静止初始化成功。重复覆盖各扇区及边界附近。
 4. 手动进入低电流闭环，逐步验证启动、低速、停转、反转；记录初始扰动、相位误差和收敛时间，再提高速度与负载。控制器增益和电流限值需重新配置，脚本不替代控制器调参。
@@ -155,4 +159,4 @@ python3 tools/test_merge_hall_ab_interface.py  # 需要构建时使用的 PyYAML
 
 与稳定基线的最终隔离边界、撤回的公共修改和验证证据见 `analysis/hall_ab_minimal_invasion.md`。FOC/PLL 公式保持原版，但 Hall 提供的相位与纠偏速度是新增输入行为；前馈和实时余量仍需台架验证。
 
-实现入口：`Firmware/MotorControl/hall_ab.hpp`（算法）、`encoder.cpp`（采样/标定/FOC 接口）、`Board/v3/Src/tim.c`（TIM2）、`Board/v3/board.cpp` 与 `MotorControl/main.cpp`（固定布线）。原双轴方案评估见 `analysis/hall_ab_dual_axis_feasibility.md`；它不代表本分支已经支持双轴。
+实现入口：`Firmware/MotorControl/hall_ab.hpp`（算法）、`encoder.cpp`（采样/标定/FOC 接口）、`Board/v3/Src/tim.c`（TIM4 编码器、TIM2 制动）、`Board/v3/board.cpp` 与 `MotorControl/main.cpp`（固定布线）。原双轴方案评估见 `analysis/hall_ab_dual_axis_feasibility.md`；它不代表本分支已经支持双轴。

@@ -87,6 +87,7 @@ public:
     bool run_hall_polarity_calibration();
     bool run_hall_phase_calibration();
 #if HALL_AB_M0_TEST
+    bool uses_m1_encoder_port() const;
     bool run_hall_ab_calibration();
     float get_hall_ab_edge(uint8_t edge, bool reverse);
 #endif

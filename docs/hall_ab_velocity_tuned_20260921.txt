@@ -1,0 +1,16 @@
+# 新板 3887375F3335：30.1 V 空载速度响应参数，2026-09-21。
+# 已保存重启，并通过正反向 ±2 turn/s 短测；详情 analysis/velocity_response_tuning_20260921.md。
+# 仅在两轴 IDLE、转子停止时应用。下列片段不使能电机、不自动保存。
+
+assert dev0.axis0.current_state == 1 and dev0.axis1.current_state == 1
+assert not dev0.axis0.motor.is_armed and not dev0.axis1.motor.is_armed
+assert abs(dev0.axis0.encoder.vel_estimate) < 0.01
+
+dev0.axis0.controller.config.vel_gain = 30
+dev0.axis0.controller.config.vel_integrator_gain = 20
+dev0.axis0.controller.config.vel_ramp_rate = 3
+
+# 沿用速度模式 2、输入斜坡模式 2、积分限制 0.5、电流限制 30 A、余量 3 A。
+# 保留原电机与 Hall/AB 标定、母线保护和制动参数。
+# 先前保存的 vel_limit=5 不代表该转速已验证；本次不改变最高转速能力。
+# 回退：vel_gain=40，vel_integrator_gain=5，vel_ramp_rate=0.25。

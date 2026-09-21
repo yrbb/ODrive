@@ -1,0 +1,52 @@
+# M0 Hall + M1 AB/TIM4，恢复制动：28 V 台架参数增量，2026-09-17。
+# 2026-09-18 固件已在约 30.2 V 下完成 3 A 校准；本文件仍是 28 V 参数模板。
+# 当次实测配置为母线 26/36 V，见 analysis/hall_ab_m1_calibration_20260918.md。
+# A 接 PB6，B 接 PB7；Hall 保持 PB4/PB5/PC9，M1 第三根信号线不接。
+# axis0.encoder.hall_ab_uses_m1_port 应为 True；对应固件先确认接线再使用。
+# 以下按此前制动电阻 2 ohm 配置，须确认电阻实际连接、阻值及功率符合台架工况。
+# 两轴 IDLE、转子停止后执行；不清除已保存的 R/L、CPR 或 Hall/AB 标定。
+# 已有标定加载不等于迁移验收；先核对计数方向和 Hall 边沿，按流程完成标定。
+
+dev0.axis0.requested_state = AXIS_STATE_IDLE
+dev0.axis1.requested_state = AXIS_STATE_IDLE
+dev0.axis0.controller.input_vel = 0
+dev0.axis0.controller.input_torque = 0
+dev0.axis0.controller.vel_integrator_torque = 0
+dev0.axis1.controller.input_vel = 0
+dev0.axis1.controller.input_torque = 0
+
+dev0.config.brake_resistance = 2.0
+dev0.config.max_regen_current = 0
+dev0.config.enable_dc_bus_overvoltage_ramp = False
+dev0.config.dc_bus_undervoltage_trip_level = 26
+dev0.config.dc_bus_overvoltage_trip_level = 30
+dev0.config.dc_max_positive_current = 80
+dev0.config.dc_max_negative_current = -5
+dev0.config.enable_brake_resistor = True
+
+dev0.axis0.motor.config.current_lim = 5
+dev0.axis0.motor.config.current_lim_margin = 3
+dev0.axis0.motor.config.current_control_bandwidth = 100
+
+dev0.axis0.controller.config.load_encoder_axis = 0
+dev0.axis0.controller.config.control_mode = CONTROL_MODE_VELOCITY_CONTROL
+dev0.axis0.controller.config.input_mode = INPUT_MODE_VEL_RAMP
+dev0.axis0.controller.config.vel_gain = 40
+dev0.axis0.controller.config.vel_integrator_gain = 5
+dev0.axis0.controller.config.vel_integrator_limit = 0.5
+dev0.axis0.controller.config.vel_limit = 0.5
+dev0.axis0.controller.config.vel_limit_tolerance = 1.2
+dev0.axis0.controller.config.vel_ramp_rate = 0.25
+dev0.axis0.controller.config.inertia = 0
+dev0.axis0.controller.config.enable_vel_limit = True
+dev0.axis0.controller.config.enable_overspeed_error = True
+dev0.axis0.controller.config.enable_torque_mode_vel_limit = True
+
+dev0.axis0.config.startup_closed_loop_control = False
+dev0.axis1.config.startup_closed_loop_control = False
+
+# 启用制动后，原版 clear_errors 会重新 arm 制动支路；不能只改 True 就直接请求电机闭环。
+# 转子仍需静止，功率保持关闭；随后检查 error 和 brake_resistor_armed。
+dev0.clear_errors()
+
+# 本文件不使能电机、不保存 NVM、不更改 watchdog；自动测试需另行配置并持续喂狗。

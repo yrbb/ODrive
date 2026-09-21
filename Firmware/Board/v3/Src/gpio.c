@@ -102,7 +102,7 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pin = M1_AH_Pin | M1_BH_Pin | M1_CH_Pin;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
-  // Same inactive levels as the old brake PWM, without enabling TIM2 CH3/4.
+  // Hold the brake bridge off until MX_TIM2_Init installs its normal PWM AF.
   HAL_GPIO_WritePin(GPIOB, AUX_L_Pin | AUX_H_Pin, GPIO_PIN_RESET);
   GPIO_InitStruct.Pin = AUX_L_Pin | AUX_H_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;

@@ -154,27 +154,6 @@ void MX_TIM1_Init(void)
 /* TIM2 init function */
 void MX_TIM2_Init(void)
 {
-#if HALL_AB_M0_TEST
-  TIM_Encoder_InitTypeDef encoder = {0};
-  htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 0;
-  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  // The existing encoder backend consumes modulo-65536 snapshots.
-  htim2.Init.Period = 0xffff;
-  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
-  encoder.EncoderMode = TIM_ENCODERMODE_TI12;
-  encoder.IC1Polarity = TIM_ICPOLARITY_RISING;
-  encoder.IC1Selection = TIM_ICSELECTION_DIRECTTI;
-  encoder.IC1Prescaler = TIM_ICPSC_DIV1;
-  encoder.IC1Filter = 4;
-  encoder.IC2Polarity = TIM_ICPOLARITY_RISING;
-  encoder.IC2Selection = TIM_ICSELECTION_DIRECTTI;
-  encoder.IC2Prescaler = TIM_ICPSC_DIV1;
-  encoder.IC2Filter = 4;
-  if (HAL_TIM_Encoder_Init(&htim2, &encoder) != HAL_OK) {
-    _Error_Handler(__FILE__, __LINE__);
-  }
-#else
   TIM_MasterConfigTypeDef sMasterConfig;
   TIM_OC_InitTypeDef sConfigOC;
 
@@ -212,7 +191,7 @@ void MX_TIM2_Init(void)
   }
 
   HAL_TIM_MspPostInit(&htim2);
-#endif
+
 }
 /* TIM3 init function */
 void MX_TIM3_Init(void)
@@ -454,12 +433,7 @@ void HAL_TIM_PWM_MspInit(TIM_HandleTypeDef* tim_pwmHandle)
 
 void HAL_TIM_Encoder_MspInit(TIM_HandleTypeDef* tim_encoderHandle)
 {
-#if HALL_AB_M0_TEST
-  if (tim_encoderHandle->Instance == TIM2) {
-    __HAL_RCC_TIM2_CLK_ENABLE();
-  }
-  else
-#endif
+
   if(tim_encoderHandle->Instance==TIM3)
   {
   /* USER CODE BEGIN TIM3_MspInit 0 */

@@ -96,7 +96,7 @@ Motor motors[AXIS_COUNT] = {
 Encoder encoders[AXIS_COUNT] = {
     {
 #if HALL_AB_M0_TEST
-        &htim2, // CS1=PA15 / CS2=PB3, hardware quadrature
+        &htim4, // M1 ENC_A=PB6 / ENC_B=PB7; exclusively owned by M0
 #else
         &htim3, // timer
 #endif
@@ -107,7 +107,11 @@ Encoder encoders[AXIS_COUNT] = {
         &spi3_arbiter // spi_arbiter
     },
     {
+#if HALL_AB_M0_TEST
+        &htim3, // unused backend: axis1 must never start/reset M0's TIM4
+#else
         &htim4, // timer
+#endif
         {M1_ENC_Z_GPIO_Port, M1_ENC_Z_Pin}, // index_gpio
         {M1_ENC_A_GPIO_Port, M1_ENC_A_Pin}, // hallA_gpio
         {M1_ENC_B_GPIO_Port, M1_ENC_B_Pin}, // hallB_gpio
@@ -246,13 +250,8 @@ std::array<GpioFunction, 3> alternate_functions[GPIO_COUNT] = {
     /* GPIO4: */ {{{ODrive::GPIO_MODE_UART_B, GPIO_AF7_USART2}, {ODrive::GPIO_MODE_PWM, GPIO_AF2_TIM5}}},
     /* GPIO5: */ {{}},
     /* GPIO6: */ {{}},
-#if HALL_AB_M0_TEST
-    /* GPIO7: */ {{{ODrive::GPIO_MODE_ENC0, GPIO_AF1_TIM2}}},
-    /* GPIO8: */ {{{ODrive::GPIO_MODE_ENC0, GPIO_AF1_TIM2}}},
-#else
     /* GPIO7: */ {{}},
     /* GPIO8: */ {{}},
-#endif
     /* ENC0_A: */ {{{ODrive::GPIO_MODE_ENC0, GPIO_AF2_TIM3}}},
     /* ENC0_B: */ {{{ODrive::GPIO_MODE_ENC0, GPIO_AF2_TIM3}}},
     /* ENC0_Z: */ {{}},
