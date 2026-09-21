@@ -66,3 +66,6 @@ GUI/build
 
 docs/reStructuredText/_build/
 tools/odrive-cansimple.ini
+
+analysis
+backups
