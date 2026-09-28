@@ -46,6 +46,7 @@ void Encoder::setup() {
         is_ready_ = false; // wait for a valid, stable Hall sample
         hall_ab_offset_valid_ = false;
         hall_ab_tracker_ = {};
+        hall_ab_geometry_.build(config_.hall_ab_calibration);
     }
 #endif
     HAL_TIM_Encoder_Start(timer_, TIM_CHANNEL_ALL);
@@ -85,6 +86,7 @@ void Encoder::set_error(Error error) {
     if (mode_ == MODE_HALL_AB) {
         is_ready_ = false;
         hall_ab_offset_valid_ = false;
+        hall_ab_compensation_active_ = false;
         hall_ab_tracker_.ready = false;
         hall_ab_tracker_.locked = false;
         hall_ab_tracker_.failed = true;
@@ -135,6 +137,7 @@ void Encoder::enc_index_cb() {
 
 void Encoder::set_idx_subscribe(bool override_enable) {
 #if HALL_AB_M0_TEST
+    if (axis_->axis_num_ != 0) return; // M1 Z belongs to axis0 in this prototype
     if (config_.mode == MODE_HALL_AB) {
         index_gpio_.unsubscribe();
         return;
@@ -187,6 +190,17 @@ void Encoder::set_linear_count(int32_t count) {
     pos_estimate_counts_ = (float)count;
     tim_cnt_sample_ = count;
 
+#if HALL_AB_M0_TEST
+    if (mode_ == MODE_HALL_AB) {
+        hall_ab_z_ = {};
+        hall_ab_reference_ = {};
+        hall_ab_feedback_ = {};
+        hall_ab_startup_ = {};
+        hall_ab_tracker_ = {};
+        hall_ab_offset_valid_ = false;
+        is_ready_ = false;
+    }
+#endif
     //Write hardware last
     timer_->Instance->CNT = count;
 
@@ -405,6 +419,68 @@ float Encoder::get_hall_ab_edge(uint8_t edge, bool reverse) {
     return reverse ? config_.hall_ab_calibration.reverse[edge] : config_.hall_ab_calibration.forward[edge];
 }
 
+void Encoder::setup_hall_ab_z() {
+    if (axis_->axis_num_ != 0 || mode_ != MODE_HALL_AB) return;
+    if (!config_.hall_ab_compensation.valid()) {
+        set_error(ERROR_HALL_AB_CALIBRATION_FAILED);
+        return;
+    }
+    hall_ab_lut_.build(config_.hall_ab_compensation);
+    Stm32Gpio z_gpio{M1_ENC_Z_GPIO_Port, M1_ENC_Z_Pin};
+    CRITICAL_SECTION() {
+        z_gpio.unsubscribe();
+        if (config_.hall_ab_compensation.enabled || hall_ab_z_monitor_enabled_) {
+            if (!z_gpio.subscribe(true, false,
+                    [](void* ctx) { static_cast<Encoder*>(ctx)->hall_ab_z_cb(); }, this)) {
+                set_error(ERROR_HALL_AB_CALIBRATION_FAILED);
+            }
+        }
+    }
+}
+
+bool Encoder::set_hall_ab_compensation(float a, float b, float c, float d, bool enable) {
+    hall_ab::Compensation model{enable,a,b,c,d};
+    if (axis_->axis_num_ != 0 || mode_ != MODE_HALL_AB || axis_->motor_.is_armed_ ||
+        axis_->current_state_ != Axis::AXIS_STATE_IDLE || !model.valid()) return false;
+    CRITICAL_SECTION() {
+        config_.pre_calibrated = false;
+        config_.hall_ab_calibration.calibrated = false;
+        hall_ab_offset_valid_ = is_ready_ = false;
+        hall_ab_compensation_active_ = false;
+        hall_ab_reference_ = {};
+        hall_ab_z_ = {};
+        hall_ab_startup_ = {};
+        hall_ab_tracker_ = {};
+        config_.hall_ab_compensation = model;
+    }
+    setup_hall_ab_z();
+    return error_ == ERROR_NONE;
+}
+
+bool Encoder::set_hall_ab_z_monitor(bool enable) {
+    if (axis_->axis_num_ != 0 || mode_ != MODE_HALL_AB || axis_->motor_.is_armed_) return false;
+    CRITICAL_SECTION() {
+        hall_ab_z_monitor_enabled_ = enable;
+        if (enable) {
+            hall_ab_trace_.size = 0;
+            hall_ab_trace_.last_hall = -1;
+        }
+    }
+    setup_hall_ab_z();
+    return error_ == ERROR_NONE;
+}
+
+uint32_t Encoder::get_hall_ab_diag_sample(uint32_t index) {
+    return index < hall_ab_trace_.size ? hall_ab_trace_.samples[index] : UINT32_MAX;
+}
+
+void Encoder::hall_ab_z_cb() {
+    uint16_t count = static_cast<uint16_t>(__HAL_TIM_GET_COUNTER(timer_));
+    uint8_t hall = (hallA_gpio_.read() ? 1 : 0) |
+                  (hallB_gpio_.read() ? 2 : 0) | (hallC_gpio_.read() ? 4 : 0);
+    hall_ab_z_.sample(count, hall, HAL_GetTick());
+}
+
 bool Encoder::run_hall_ab_calibration() {
     if (axis_->axis_num_ != 0 || !hall_ab_offset_valid_ || !config_.hall_polarity_calibrated ||
         config_.cpr <= 0 || axis_->motor_.config_.pole_pairs <= 0 ||
@@ -420,6 +496,11 @@ bool Encoder::run_hall_ab_calibration() {
     }
 
     hall_ab::Calibration result;
+    if (config_.hall_ab_compensation.enabled && !hall_ab_reference_.valid) {
+        set_error(ERROR_HALL_AB_CALIBRATION_FAILED);
+        return false;
+    }
+    result.compensation = config_.hall_ab_compensation;
     result.cpr = config_.cpr;
     result.pole_pairs = axis_->motor_.config_.pole_pairs;
     result.ab_direction = config_.direction;
@@ -463,6 +544,8 @@ bool Encoder::run_hall_ab_calibration() {
     }
     result.calibrated = success;
     success = success && result.valid();
+    hall_ab::Geometry geometry;
+    if (success) geometry.build(result);
     CRITICAL_SECTION() {
         // A protection IRQ or host cancellation can arrive after the scan's
         // terminal condition. Validate and publish as one transaction.
@@ -475,7 +558,10 @@ bool Encoder::run_hall_ab_calibration() {
         hall_ab_calibrating_ = false;
         hall_ab_tracker_ = {};
         is_ready_ = false;
-        if (success) config_.hall_ab_calibration = result;
+        if (success) {
+            hall_ab_geometry_ = geometry;
+            config_.hall_ab_calibration = result;
+        }
     }
     if (!success) {
         hall_ab_offset_valid_ = false;
@@ -877,6 +963,9 @@ bool Encoder::update() {
         CRITICAL_SECTION() {
             count_sample = tim_cnt_sample_;
             decode_hall_samples();
+            if (hall_ab_z_monitor_enabled_) {
+                hall_ab_trace_.sample(static_cast<uint16_t>(count_sample), hall_state_);
+            }
         }
         hall_ab_config_valid = config_.mode == mode_ && !config_.use_index &&
             config_.cpr > 0 && axis_->motor_.config_.pole_pairs > 0;
@@ -885,6 +974,9 @@ bool Encoder::update() {
         }
         if (hall_ab_tracker_.failed && !axis_->motor_.is_armed_) {
             if (error_ == ERROR_NONE) {
+                hall_ab_startup_ = {};
+                hall_ab_reference_ = {};
+                hall_ab_z_ = {};
                 hall_ab_tracker_ = {}; // explicit clear_errors permits a fresh reference
                 hall_ab_offset_valid_ = false;
             }
@@ -1098,8 +1190,45 @@ bool Encoder::update() {
         }
         if (sample_hall_states_) states_seen_count_[hall_state_]++;
         int hall = hall_ab::decode(hall_state_ ^ config_.hall_polarity);
+        float correction = 0.0f, slope = 1.0f;
+        float displacement = elec_rad_per_enc * config_.direction * delta_enc;
+        hall_ab_compensation_active_ = false;
+        if (config_.hall_ab_compensation.enabled) {
+            uint32_t sequence; uint16_t z_count;
+            CRITICAL_SECTION() {
+                sequence = hall_ab_z_.edges;
+                z_count = static_cast<uint16_t>(hall_ab_z_.count);
+            }
+            if (!hall_ab_reference_.update(static_cast<uint16_t>(count_sample), delta_enc,
+                                           sequence, z_count, config_.cpr)) {
+                set_error(ERROR_HALL_AB_PHASE_MISMATCH);
+                return false;
+            }
+            if (hall_ab_reference_.valid) {
+                correction = hall_ab_lut_.correction(hall_ab_reference_.relative, config_.cpr, &slope);
+                float previous = hall_ab_lut_.correction(hall_ab_reference_.relative-delta_enc, config_.cpr);
+                displacement += axis_->motor_.config_.pole_pairs * config_.direction * (correction-previous);
+            }
+        }
+        // Use the same mechanical correction for servo feedback and FOC.
+        // Raw hardware counts/PLL remain available for calibration and count
+        // interpolation; neither the first Z nor later Z pulses reset position.
+        float raw_position_delta = wrap_pm(pos_cpr_counts_ - pos_cpr_counts_last,
+                                           static_cast<float>(config_.cpr));
+        bool corrected_feedback = hall_ab_feedback_.update(shadow_count_, delta_enc,
+            pos_estimate_counts_, vel_estimate_counts_, raw_position_delta, correction, config_.cpr,
+            config_.hall_ab_compensation.enabled && hall_ab_reference_.valid,
+            current_meas_period, pll_kp_, pll_ki_);
+        if (corrected_feedback) {
+            pos_estimate_ = hall_ab_feedback_.position_counts / config_.cpr;
+            vel_estimate_ = hall_ab_feedback_.velocity_counts / config_.cpr;
+            pos_circular_ = fmodf_pos(pos_circular +
+                (hall_ab_feedback_.position_delta - raw_position_delta) / config_.cpr,
+                axis_->controller_.config_.circular_setpoint_range);
+        }
         float raw_phase = hall_ab::wrap(elec_rad_per_enc * config_.direction *
-            (static_cast<float>(count_in_cpr_ - config_.phase_offset) + 0.5f - config_.phase_offset_float));
+            (static_cast<float>(count_in_cpr_ - config_.phase_offset) + 0.5f - config_.phase_offset_float)
+            + axis_->motor_.config_.pole_pairs * config_.direction * correction);
         if (hall_ab_collecting_) {
             float scan_vel = axis_->open_loop_controller_.phase_vel_.any().value_or(0.0f);
             hall_ab_collector_.sample(hall, raw_phase, delta_enc, hall_ab_calibration_direction_,
@@ -1113,24 +1242,46 @@ bool Encoder::update() {
             const auto& cal = config_.hall_ab_calibration;
             if ((config_.pre_calibrated || hall_ab_offset_valid_) &&
                 (!config_.hall_polarity_calibrated ||
+                 !(cal.compensation == config_.hall_ab_compensation) ||
                  !cal.metadata_matches(config_.cpr, axis_->motor_.config_.pole_pairs,
                              config_.direction, config_.hall_polarity))) {
                 set_error(ERROR_HALL_AB_CALIBRATION_FAILED);
                 return false;
             }
             if (config_.pre_calibrated || hall_ab_offset_valid_) {
-                if (!hall_ab_tracker_.update(cal, hall, elec_rad_per_enc * config_.direction * delta_enc,
-                        current_meas_period, config_.hall_ab_max_error, config_.hall_ab_correction_rate,
-                        hall_ab_offset_valid_ ? raw_phase : NAN)) {
+                float interpolation = elec_rad_per_enc * config_.direction * (interpolation_ - 0.5f) * slope;
+                float seed = hall_ab_offset_valid_ ? raw_phase : NAN;
+                if (config_.hall_ab_compensation.enabled && !hall_ab_tracker_.ready) {
+                    if (!hall_ab_startup_.update(cal, hall, elec_rad_per_enc * config_.direction * delta_enc,
+                                               current_meas_period, &hall_ab_geometry_)) {
+                        set_error(ERROR_HALL_AB_PHASE_MISMATCH);
+                        return false;
+                    }
+                    if (hall_ab_startup_.ready) seed = hall_ab_startup_.phase - interpolation;
+                    if (!hall_ab_reference_.valid || !hall_ab_startup_.ready) {
+                        is_ready_ = hall_ab_startup_.ready;
+                        if (is_ready_) {
+                            phase_ = hall_ab_startup_.phase;
+                            phase_vel_ = hall_ab_startup_.velocity;
+                        }
+                        return true;
+                    }
+                }
+                if (!hall_ab_tracker_.update(cal, hall, displacement,
+                        current_meas_period, config_.hall_ab_max_error, config_.hall_ab_correction_rate, seed, &hall_ab_geometry_)) {
                     set_error(ERROR_HALL_AB_PHASE_MISMATCH);
                     return false;
                 }
                 is_ready_ = hall_ab_tracker_.ready;
                 if (is_ready_) {
-                    phase_ = hall_ab::wrap(hall_ab_tracker_.phase +
-                        elec_rad_per_enc * config_.direction * (interpolation_ - 0.5f));
+                    hall_ab_compensation_active_ = config_.hall_ab_compensation.enabled;
+                    phase_ = hall_ab::wrap(hall_ab_tracker_.phase + interpolation);
                     phase_vel_ = (2*M_PI) * *vel_estimate_.present() * axis_->motor_.config_.pole_pairs *
-                        config_.direction + hall_ab_tracker_.correction_velocity;
+                        config_.direction * (corrected_feedback ? 1.0f : slope) + hall_ab_tracker_.correction_velocity;
+                } else if (config_.hall_ab_compensation.enabled && hall_ab_startup_.ready) {
+                    is_ready_ = true;
+                    phase_ = hall_ab_startup_.phase;
+                    phase_vel_ = hall_ab_startup_.velocity;
                 }
                 return true;
             }
@@ -1143,6 +1294,7 @@ bool Encoder::update() {
             // Re-enabling it must bootstrap at the current Hall sector, never
             // resume an old phase that stopped integrating AB displacement.
             hall_ab_tracker_ = {};
+            hall_ab_startup_ = {};
         }
     }
 #endif

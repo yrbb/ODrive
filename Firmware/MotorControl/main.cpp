@@ -552,6 +552,10 @@ static void rtos_main(void*) {
         axis.encoder_.setup();
     }
 
+#if HALL_AB_M0_TEST
+    axes[0].encoder_.setup_hall_ab_z();
+#endif
+
     for(auto& axis: axes){
         axis.acim_estimator_.idq_src_.connect_to(&axis.motor_.Idq_setpoint_);
     }

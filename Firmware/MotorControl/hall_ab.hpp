@@ -20,6 +20,38 @@ inline int delta16(uint16_t current, uint16_t previous) {
     return difference <= 0x7fff ? difference : static_cast<int>(difference) - 0x10000;
 }
 
+// Passive Z diagnostics. Hardware counter snapshots do not reset or alter
+// either the AB position or the Hall electrical-angle reference.
+struct IndexMonitor {
+    volatile uint32_t edges = 0;
+    volatile uint32_t count = 0;
+    volatile int32_t delta = 0;
+    volatile uint32_t timestamp_ms = 0;
+    volatile uint8_t hall = 0;
+
+    void sample(uint16_t counter, uint8_t hall_state, uint32_t timestamp) {
+        delta = edges ? delta16(counter, static_cast<uint16_t>(count)) : 0;
+        count = counter;
+        hall = hall_state;
+        timestamp_ms = timestamp;
+        edges = edges + 1; // publish last; host checks sequence before/after reads
+    }
+};
+
+struct HallTrace {
+    static constexpr uint32_t capacity = 1024;
+    std::array<uint32_t, capacity> samples{};
+    volatile uint32_t size = 0;
+    int last_hall = -1;
+    void sample(uint16_t counter, uint8_t hall) {
+        if (last_hall >= 0 && last_hall != hall && size < capacity) {
+            samples[size] = (static_cast<uint32_t>(counter) << 8) | hall;
+            size = size + 1;
+        }
+        last_hall = hall;
+    }
+};
+
 inline int decode(uint8_t state) {
     constexpr int table[8] = {-1, 0, 2, 1, 4, 5, 3, -1};
     return state < 8 ? table[state] : -1;
@@ -30,7 +62,73 @@ inline int hall_step(int from, int to) {
     return d == 0 ? 0 : d == 1 ? 1 : d == 5 ? -1 : 2;
 }
 
+// A direction-independent ellipse correction, referenced to the first passive Z.
+// Coefficients are fitted off-device; never perform trigonometry in the ISR.
+struct Compensation {
+    bool enabled = false;
+    float a = 1, b = 0, c = 0, d = 1;
+    bool valid() const {
+        float det = a*d-b*c;
+        float norm = a*a+b*b+c*c+d*d;
+        return std::isfinite(norm) && det > 0.1f && norm/det < 5.0f;
+    }
+    bool operator==(const Compensation& x) const {
+        return enabled == x.enabled && a == x.a && b == x.b && c == x.c && d == x.d;
+    }
+};
+struct CorrectionLut {
+    static constexpr int size = 256;
+    std::array<float, size+1> values{};
+    void build(const Compensation& m) {
+        float rotation = std::atan2(m.c-m.b, m.a+m.d);
+        for (int i=0; i<size; ++i) {
+            float angle = tau*i/size;
+            float x=std::cos(angle), y=std::sin(angle);
+            values[i] = wrap(std::atan2(m.c*x+m.d*y, m.a*x+m.b*y)-angle-rotation);
+        }
+        values[size]=values[0];
+    }
+    float correction(float counts, int cpr, float* slope=nullptr) const {
+        float u=counts/cpr;
+        u=(u-std::floor(u))*size;
+        int i=std::min(static_cast<int>(u),size-1);
+        float diff=values[i+1]-values[i];
+        if (slope) *slope=1.0f+diff*size/tau;
+        return values[i]+diff*(u-i);
+    }
+};
+struct PassiveReference {
+    bool valid=false, failed=false;
+    int relative=0, since_z=0;
+    uint32_t sequence=0;
+    bool update(uint16_t count, int delta, uint32_t edges, uint16_t z, int cpr) {
+        if (failed || cpr<=0) return false;
+        if (valid) {
+            relative=(relative+delta)%cpr;
+            if (relative<0) relative+=cpr;
+            since_z+=delta;
+        }
+        if (edges!=sequence) {
+            int from_z=delta16(count,z);
+            if (valid) {
+                int error=(relative-from_z)%cpr;
+                if(error>cpr/2) error-=cpr;
+                if(error<-cpr/2) error+=cpr;
+                if(std::abs(error)>8) { failed=true; return false; }
+            } else {
+                relative=(from_z%cpr+cpr)%cpr;
+                valid=true;
+            }
+            since_z=from_z;
+            sequence=edges;
+        }
+        if (valid && std::abs(since_z)>3*cpr/2) { failed=true; return false; }
+        return true;
+    }
+};
+
 struct Calibration {
+    Compensation compensation;
     // Boundary i separates decoded Hall states i-1 and i. Angles are in the
     // motor's positive electrical frame, not the AB count direction.
     std::array<float, 6> forward{};
@@ -75,6 +173,89 @@ struct Calibration {
     }
     bool matches(int counts, int poles, int direction, uint8_t pol) const {
         return metadata_matches(counts, poles, direction, pol) && valid();
+    }
+};
+
+// Continuous user position and velocity feedback in corrected count units.
+struct Feedback {
+    float position_counts=0, velocity_counts=0, position_delta=0;
+    bool update(int32_t count, int delta, float raw_position, float raw_velocity,
+                float raw_position_delta, float correction, int cpr, bool referenced,
+                float dt, float kp, float ki) {
+        float correction_counts=correction*cpr/tau;
+        if (!started_) {
+            if (!referenced) return false; // unchanged legacy/raw startup path
+            started_=referenced_=true;
+            anchor_=correction_counts;
+            // Preserve the already-published coordinate and velocity at first Z.
+            error_=raw_position-static_cast<float>(count);
+            position_counts=raw_position;
+            velocity_counts=raw_velocity;
+            position_delta=raw_position_delta;
+            return true;
+        }
+        // Clearing an encoder fault can lose the Z reference. Keep the last
+        // position bias while unreferenced, then anchor the new Z continuously.
+        if (referenced && !referenced_) anchor_=correction_counts-bias_;
+        float bias=referenced ? correction_counts-anchor_ : bias_;
+        float displacement=delta+(bias-bias_);
+        float previous_error=error_;
+        // PLL operates on a small tracking error, not an ever-growing float
+        // count accumulator. Velocity retains precision after many turns.
+        error_+=dt*velocity_counts-displacement;
+        float innovation=-error_;
+        error_+=dt*kp*innovation;
+        velocity_counts+=dt*ki*innovation;
+        if (std::abs(velocity_counts)<.5f*dt*ki) velocity_counts=0;
+        position_counts=static_cast<float>(count)+bias+error_;
+        position_delta=displacement+error_-previous_error;
+        bias_=bias;
+        referenced_=referenced;
+        return true;
+    }
+private:
+    bool started_=false, referenced_=false;
+    float anchor_=0, bias_=0, error_=0;
+};
+
+// Prepared outside the control IRQ when loading/publishing a calibration.
+struct Geometry {
+    bool valid=false;
+    std::array<float,6> centers{}, half_widths{};
+    void build(const Calibration& cal) {
+        valid=cal.valid();
+        if (!valid) return;
+        for(int i=0;i<6;++i) { centers[i]=cal.center(i); half_widths[i]=.5f*cal.width(i); }
+    }
+};
+
+// Coarse Hall PLL before the first Z. AB still supplies user position feedback,
+// but its nonlinear angle cannot be used for commutation until referenced.
+struct HallStartup {
+    bool ready=false;
+    int last=-1, stable=0;
+    float phase=0, velocity=0, travel=0;
+    bool update(const Calibration& cal, int hall, float raw_displacement, float dt, const Geometry* geometry=nullptr) {
+        if (hall<0 || hall>=6) return false;
+        if (!ready) {
+            if(hall!=last) stable=0;
+            last=hall;
+            if(++stable>=3) { phase=geometry ? geometry->centers[hall] : cal.center(hall); ready=true; }
+            return true;
+        }
+        int step=hall_step(last,hall);
+        if(step==2) return false;
+        travel+=raw_displacement;
+        if(step) travel=0;
+        if(std::abs(travel)>pi) return false;
+        last=hall;
+        phase=wrap(phase+dt*velocity);
+        float error=wrap((geometry ? geometry->centers[hall] : cal.center(hall))-phase);
+        float half=geometry ? geometry->half_widths[hall] : cal.width(hall)*0.5f;
+        error=error>half ? error-half : error<-half ? error+half : 0.0f;
+        phase=wrap(phase+dt*200.0f*error);
+        velocity+=dt*10000.0f*error;
+        return true;
     }
 };
 
@@ -167,7 +348,8 @@ public:
     // AB displacement is in the motor's electrical frame. Position is never
     // reset when correcting the electrical reference.
     bool update(const Calibration& cal, int hall, float displacement, float dt,
-                float max_error, float correction_rate, float seed_phase = NAN) {
+                float max_error, float correction_rate, float seed_phase = NAN,
+                const Geometry* geometry = nullptr) {
         correction_velocity = 0.0f;
         if (failed) return false;
         if (hall < 0 || hall >= 6 || !std::isfinite(displacement) ||
@@ -183,10 +365,16 @@ public:
             if (hall != last_hall_) stable_samples_ = 0;
             last_hall_ = hall;
             if (++stable_samples_ < 3) return true;
-            if (!cal.valid()) return fail();
-            for (int i = 0; i < 6; ++i) {
-                centers_[i] = cal.center(i);
-                half_widths_[i] = 0.5f * cal.width(i);
+            if (geometry) {
+                if (!geometry->valid) return fail();
+                centers_ = geometry->centers;
+                half_widths_ = geometry->half_widths;
+            } else {
+                if (!cal.valid()) return fail();
+                for (int i = 0; i < 6; ++i) {
+                    centers_[i] = cal.center(i);
+                    half_widths_[i] = 0.5f * cal.width(i);
+                }
             }
             phase = std::isfinite(seed_phase) ? wrap(seed_phase) : centers_[hall];
             ready = true;

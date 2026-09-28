@@ -27,9 +27,9 @@
 // IMPORTANT: if you change, reorder or otherwise modify any of the fields in
 // the config structs without changing its total length, make sure to increment this number:
 #if HALL_AB_M0_TEST
-// Version 3 also invalidates Hall tables accepted by the old running-mean
-// spread check. They must be regenerated with the corrected repeatability test.
-static constexpr uint16_t config_version = 0x0003;
+// Version 4 adds persistent, opt-in AB nonlinearity compensation.
+// Old configurations require explicit migration and fresh Hall calibration.
+static constexpr uint16_t config_version = 0x0004;
 #else
 static constexpr uint16_t config_version = 0x0001;
 #endif

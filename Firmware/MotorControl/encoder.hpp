@@ -49,6 +49,7 @@ public:
 
 #if HALL_AB_M0_TEST
         hall_ab::Calibration hall_ab_calibration;
+        hall_ab::Compensation hall_ab_compensation;
         float hall_ab_calib_max_error = 0.2f; // maximum repeatability error [rad electrical]
         float hall_ab_max_error = 0.9f; // runtime phase plausibility [rad electrical]
         float hall_ab_correction_rate = 1.0f; // bounded reference slew [rad/s electrical]
@@ -90,6 +91,11 @@ public:
     bool uses_m1_encoder_port() const;
     bool run_hall_ab_calibration();
     float get_hall_ab_edge(uint8_t edge, bool reverse);
+    bool set_hall_ab_z_monitor(bool enable);
+    void setup_hall_ab_z();
+    bool set_hall_ab_compensation(float a, float b, float c, float d, bool enable);
+    void hall_ab_z_cb();
+    uint32_t get_hall_ab_diag_sample(uint32_t index);
 #endif
     bool run_offset_calibration();
     void sample_now();
@@ -147,7 +153,16 @@ public:
 
 #if HALL_AB_M0_TEST
     hall_ab::Tracker hall_ab_tracker_;
+    hall_ab::CorrectionLut hall_ab_lut_;
+    hall_ab::Geometry hall_ab_geometry_;
+    hall_ab::Feedback hall_ab_feedback_;
+    hall_ab::PassiveReference hall_ab_reference_;
+    hall_ab::HallStartup hall_ab_startup_;
+    bool hall_ab_compensation_active_ = false;
     hall_ab::Collector hall_ab_collector_;
+    hall_ab::IndexMonitor hall_ab_z_;
+    hall_ab::HallTrace hall_ab_trace_;
+    bool hall_ab_z_monitor_enabled_ = false;
     bool hall_ab_offset_valid_ = false; // only valid in this power/counting session
     bool hall_ab_calibrating_ = false;
     bool hall_ab_collecting_ = false;

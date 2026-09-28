@@ -33,6 +33,37 @@ TEST_CASE("hall_ab: TIM2 low-word wrap is bidirectional") {
     CHECK(hall_ab::delta16(32767, 32768) == -1);
 }
 
+TEST_CASE("hall_ab: passive Z samples retain first count and signed wrapped intervals") {
+    hall_ab::IndexMonitor z;
+    z.sample(60000, 3, 100);
+    CHECK(z.edges == 1);
+    CHECK(z.delta == 0);
+    CHECK(z.count == 60000);
+    z.sample(10848, 3, 10100);
+    CHECK(z.edges == 2);
+    CHECK(z.delta == 16384);
+    z.sample(60000, 2, 20100);
+    CHECK(z.edges == 3);
+    CHECK(z.delta == -16384);
+    CHECK(z.hall == 2);
+    CHECK(z.timestamp_ms == 20100);
+}
+
+TEST_CASE("hall_ab: passive Hall trace preserves raw counter wraps and stops when full") {
+    hall_ab::HallTrace trace;
+    trace.sample(65530, 3);
+    trace.sample(65535, 3);
+    CHECK(trace.size == 0);
+    trace.sample(0, 2);
+    trace.sample(65535, 3);
+    REQUIRE(trace.size == 2);
+    CHECK(trace.samples[0] == 2);
+    CHECK(trace.samples[1] == ((65535u << 8) | 3));
+    for (uint32_t i = 0; i < trace.capacity + 10; ++i) trace.sample(i, i % 2);
+    CHECK(trace.size == trace.capacity);
+    CHECK(trace.samples[0] == 2);
+}
+
 TEST_CASE("hall_ab: calibration binds CPR, poles, direction and polarity") {
     auto c = calibration();
     REQUIRE(c.valid());
@@ -273,4 +304,118 @@ TEST_CASE("hall_ab: a count jump cannot wrap around to an apparently plausible p
         CHECK_FALSE(t.update(c, 0, jump, 0.000125f, 0.9f, 1));
         CHECK_FALSE(t.ready);
     }
+}
+
+#include "hall_ab_measured_counts.hpp"
+TEST_CASE("hall_ab: recorded nonlinear encoder fails raw repeatability but passes correction") {
+    hall_ab::Compensation m{true, .848558613f,.06102466f,-.03122824f,1.17622318f};
+    REQUIRE(m.valid());
+    hall_ab::CorrectionLut lut; lut.build(m);
+    for (int turn=0;turn<4;++turn) {
+        hall_ab::EdgeMean raw[6], corrected[6];
+        for(int i=0;i<120;++i) {
+            float angle=hall_ab::tau*measured_counts[turn][i]/16384;
+            raw[i%6].add(20*angle);
+            corrected[i%6].add(20*(angle+lut.correction(measured_counts[turn][i],16384)));
+        }
+        for(int i=0;i<6;++i) {
+            CHECK(raw[i].max_deviation>2.0f);
+            CHECK(corrected[i].max_deviation<.2f);
+        }
+    }
+    for(int count=-16384;count<32768;++count) {
+        float slope;
+        float correction=lut.correction(count,16384,&slope);
+        float x=hall_ab::tau*count/16384;
+        float exact=hall_ab::wrap(std::atan2(m.c*std::cos(x)+m.d*std::sin(x),
+            m.a*std::cos(x)+m.b*std::sin(x))-x-std::atan2(m.c-m.b,m.a+m.d));
+        CHECK(std::abs(correction-exact)*20<.003f);
+        CHECK(slope>.5f);
+        CHECK(slope<2.0f);
+    }
+}
+TEST_CASE("hall_ab: passive reference handles wrap, reverse Z recross, and missing or false Z") {
+    hall_ab::PassiveReference r;
+    REQUIRE(r.update(65000,0,0,0,10000)); CHECK_FALSE(r.valid);
+    REQUIRE(r.update(65530,530,1,65528,10000)); CHECK(r.relative==2);
+    REQUIRE(r.update(4,10,1,65528,10000)); CHECK(r.relative==12);
+    REQUIRE(r.update(9993,9989,2,9992,10000)); CHECK(r.relative==1);
+    REQUIRE(r.update(9990,-3,3,9994,10000)); CHECK(r.relative==9998);
+    REQUIRE(r.update(10000,10,3,9994,10000)); CHECK(r.relative==8);
+    CHECK_FALSE(r.update(10001,1,4,10001,10000)); CHECK(r.failed);
+    r={}; REQUIRE(r.update(0,0,1,0,16384));
+    CHECK_FALSE(r.update(25000,25000,1,0,16384));
+}
+TEST_CASE("hall_ab: stationary Hall startup and first Z handoff preserve phase") {
+    auto cal=calibration(); hall_ab::HallStartup hall; hall_ab::Tracker tracker;
+    for(int i=0;i<8000;++i) REQUIRE(hall.update(cal,2,0,.000125f));
+    REQUIRE(hall.ready); CHECK(hall.velocity==0); CHECK(hall.phase==doctest::Approx(cal.center(2)));
+    // The runtime path seeds at the current Hall phase after passive referencing.
+    for(int i=0;i<3;++i) REQUIRE(tracker.update(cal,2,0,.000125f,.9f,1,hall.phase));
+    REQUIRE(tracker.ready); CHECK(tracker.phase==doctest::Approx(hall.phase));
+    CHECK_FALSE(hall.update(cal,5,0,.000125f));
+}
+
+TEST_CASE("hall_ab: precomputed geometry preserves runtime tracker behavior") {
+    auto cal=calibration(-1,-1); hall_ab::Geometry geometry; geometry.build(cal);
+    REQUIRE(geometry.valid);
+    hall_ab::Tracker original, cached;
+    hall_ab::HallStartup coarse, cached_coarse;
+    double phase=.25;
+    for(int i=0;i<30000;++i) {
+        float delta=i<15000 ? .002f : -.002f;
+        phase+=delta;
+        int hall=hall_at(phase,-1);
+        bool a=original.update(cal,hall,delta,.000125f,.9f,1,phase);
+        bool b=cached.update(cal,hall,delta,.000125f,.9f,1,phase,&geometry);
+        CHECK(a==b); CHECK(original.phase==cached.phase);
+        CHECK(coarse.update(cal,hall,delta,.000125f)==cached_coarse.update(cal,hall,delta,.000125f,&geometry));
+        CHECK(coarse.phase==cached_coarse.phase);
+        CHECK(coarse.velocity==cached_coarse.velocity);
+    }
+}
+
+
+TEST_CASE("hall_ab: corrected feedback rejects the recorded ellipse velocity ripple") {
+    hall_ab::Compensation m{true,.848558613f,.06102466f,-.03122824f,1.17622318f};
+    hall_ab::CorrectionLut lut; lut.build(m);
+    const double tau=2*std::acos(-1.0), rotation=std::atan2(m.c-m.b,m.a+m.d);
+    for(float speed : {1.0f,4.0f,-4.0f}) {
+        hall_ab::Feedback feedback;
+        int last=0; double sq_error=0, raw_sq=0; int samples=0;
+        for(int i=0;i<24000;++i) {
+            double phase=.7+tau*speed*i/8000;
+            double x=std::cos(phase+rotation),y=std::sin(phase+rotation);
+            double raw=std::atan2(-m.c*x+m.a*y,m.d*x-m.b*y);
+            raw=phase+std::remainder(raw-phase,tau);
+            int count=1000*16384+static_cast<int>(std::floor(raw*16384/tau));
+            int delta=i ? count-last : 0;last=count;
+            float slope, correction=lut.correction(count%16384,16384,&slope);
+            float raw_velocity=speed*16384/slope;
+            bool referenced=i>=8000;
+            bool used=feedback.update(count,delta,static_cast<float>(count),raw_velocity,
+                delta,correction,16384,referenced,.000125f,2000,1000000);
+            if(i==8000) CHECK(feedback.position_counts==static_cast<float>(count));
+            if(i>10000) {
+                REQUIRE(used);
+                float error=feedback.velocity_counts/16384-speed;
+                sq_error+=error*error;
+                raw_sq+=std::pow(raw_velocity/16384-speed,2);++samples;
+            }
+        }
+        CHECK(std::sqrt(sq_error/samples)<.03f);
+        CHECK(std::sqrt(raw_sq/samples)>.15f*std::abs(speed));
+    }
+}
+TEST_CASE("hall_ab: feedback re-referencing and raw-only startup do not reset position") {
+    hall_ab::Feedback f;
+    CHECK_FALSE(f.update(50000,0,50000,0,0,.2f,16384,false,.000125f,400,40000));
+    REQUIRE(f.update(50000,0,50000,0,0,.2f,16384,true,.000125f,400,40000));
+    CHECK(f.position_counts==50000);
+    REQUIRE(f.update(50000,0,50000,0,0,.5f,16384,false,.000125f,400,40000));
+    CHECK(f.position_counts==50000);
+    REQUIRE(f.update(50000,0,50000,0,0,-.1f,16384,true,.000125f,400,40000));
+    CHECK(f.position_counts==50000);
+    CHECK(f.position_delta==0);
+    CHECK(f.velocity_counts==0);
 }

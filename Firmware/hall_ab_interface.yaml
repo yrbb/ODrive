@@ -2,6 +2,50 @@
 interfaces:
   ODrive.Encoder:
     attributes:
+      hall_ab_z_referenced:
+        type: readonly bool
+        c_getter: hall_ab_reference_.valid
+      hall_ab_compensation_active:
+        type: readonly bool
+        c_getter: hall_ab_compensation_active_
+      hall_ab_compensation_a:
+        type: readonly float32
+        c_getter: config_.hall_ab_compensation.a
+      hall_ab_compensation_b:
+        type: readonly float32
+        c_getter: config_.hall_ab_compensation.b
+      hall_ab_compensation_c:
+        type: readonly float32
+        c_getter: config_.hall_ab_compensation.c
+      hall_ab_compensation_d:
+        type: readonly float32
+        c_getter: config_.hall_ab_compensation.d
+      hall_ab_compensation_enabled:
+        type: readonly bool
+        c_getter: config_.hall_ab_compensation.enabled
+      hall_ab_z_monitor_enabled:
+        type: readonly bool
+        c_getter: hall_ab_z_monitor_enabled_
+      hall_ab_diag_samples:
+        type: readonly uint32
+        c_getter: hall_ab_trace_.size
+      hall_ab_z_edges:
+        type: readonly uint32
+        c_getter: hall_ab_z_.edges
+      hall_ab_z_count:
+        type: readonly uint32
+        c_getter: hall_ab_z_.count
+        doc: TIM4 low-word snapshot at the most recent rising Z edge on M1 PC15.
+      hall_ab_z_delta:
+        type: readonly int32
+        c_getter: hall_ab_z_.delta
+        doc: Signed modulo-65536 difference between Z snapshots; first sample is zero.
+      hall_ab_z_timestamp_ms:
+        type: readonly uint32
+        c_getter: hall_ab_z_.timestamp_ms
+      hall_ab_z_hall_state:
+        type: readonly uint8
+        c_getter: hall_ab_z_.hall
       hall_ab_uses_m1_port:
         type: readonly bool
         c_getter: uses_m1_encoder_port()
@@ -43,6 +87,28 @@ interfaces:
             unit: rad/s
             doc: Maximum slew of the electrical reference correction.
     functions:
+      set_hall_ab_compensation:
+        in:
+          a: float32
+          b: float32
+          c: float32
+          d: float32
+          enable: bool
+        out:
+          success: bool
+        doc: IDLE only. Install a measured ellipse correction, invalidate calibration, and passively subscribe to M1 Z. Never initiates motion.
+      get_hall_ab_diag_sample:
+        in:
+          index: uint32
+        out:
+          sample: uint32
+        doc: Passive trace, up to 1024 Hall transitions. Bits 8..23 hold TIM4 count and bits 0..2 hold raw Hall. Invalid index returns UINT32_MAX.
+      set_hall_ab_z_monitor:
+        in:
+          enable: bool
+        out:
+          success: bool
+        doc: Enable passive M1 Z diagnostics without index search or resetting AB counts. Disabled at boot.
       get_hall_ab_edge:
         in:
           edge: uint8
