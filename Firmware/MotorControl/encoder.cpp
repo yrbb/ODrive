@@ -16,6 +16,10 @@ static void enc_index_cb_wrapper(void* ctx) {
     reinterpret_cast<Encoder*>(ctx)->enc_index_cb();
 }
 
+static void enc_pwm_cb_wrapper(void* ctx) {
+    reinterpret_cast<Encoder*>(ctx)->pwm_edge();
+}
+
 bool Encoder::apply_config(ODriveIntf::MotorIntf::MotorType motor_type) {
     config_.parent = this;
 
@@ -38,6 +42,7 @@ void Encoder::setup() {
     set_idx_subscribe();
 
     mode_ = config_.mode;
+    pwm_setup();
 
     spi_task_.config = {
         .Mode = SPI_MODE_MASTER,
@@ -104,16 +109,18 @@ void Encoder::enc_index_cb() {
     }
 
     // Disable interrupt
-    index_gpio_.unsubscribe();
+    index_gpio_.unsubscribe(enc_index_cb_wrapper, this);
 }
 
 void Encoder::set_idx_subscribe(bool override_enable) {
-    if (config_.use_index && (override_enable || !config_.find_idx_on_lockin_only)) {
+    bool pwm_reference = config_.pwm_phase_init && config_.pwm_phase_calibrated;
+    if (config_.use_index && (override_enable || !config_.find_idx_on_lockin_only)
+            && (!pwm_reference || override_enable)) {
         if (!index_gpio_.subscribe(true, false, enc_index_cb_wrapper, this)) {
             odrv.misconfigured_ = true;
         }
-    } else if (!config_.use_index || config_.find_idx_on_lockin_only) {
-        index_gpio_.unsubscribe();
+    } else {
+        index_gpio_.unsubscribe(enc_index_cb_wrapper, this);
     }
 }
 
@@ -132,7 +139,8 @@ void Encoder::check_pre_calibrated() {
     if (axis_->motor_.config_.motor_type != Motor::MOTOR_TYPE_ACIM) {
         if (!is_ready_)
             config_.pre_calibrated = false;
-        if (mode_ == MODE_INCREMENTAL && !index_found_)
+        if (mode_ == MODE_INCREMENTAL && !index_found_ &&
+                !(config_.pwm_phase_init && config_.pwm_phase_calibrated && pwm_phase_initialized_))
             config_.pre_calibrated = false;
     }
 }
@@ -174,7 +182,7 @@ void Encoder::set_circular_count(int32_t count, bool update_offset) {
 bool Encoder::run_index_search() {
     config_.use_index = true;
     index_found_ = false;
-    set_idx_subscribe();
+    set_idx_subscribe(true);
 
     bool success = axis_->run_lockin_spin(axis_->config_.calibration_lockin, false);
     return success;
@@ -341,7 +349,13 @@ bool Encoder::run_offset_calibration() {
 
     // We use shadow_count_ to do the calibration, but the offset is used by count_in_cpr_
     // Therefore we have to sync them for calibration
-    shadow_count_ = count_in_cpr_;
+    if (mode_ == MODE_INCREMENTAL) {
+        // AB deltas use the hardware counter's low 16 bits. Preserve the circular
+        // reference without injecting a false delta when PWM/Z established it.
+        set_linear_count(count_in_cpr_);
+    } else {
+        shadow_count_ = count_in_cpr_;
+    }
 
     CRITICAL_SECTION() {
         // Reset state variables
@@ -613,17 +627,152 @@ done:
 
 void Encoder::abs_spi_cs_pin_init(){
     // Decode and init cs pin
+    abs_spi_cs_gpio_ = get_gpio(config_.abs_spi_cs_gpio_pin);
 #if HW_VERSION_MAJOR == 4
     if (mode_ == MODE_SPI_ABS_MA732)
         abs_spi_cs_gpio_ = {GPIOA, GPIO_PIN_15};
-    else
-#else
-    abs_spi_cs_gpio_ = get_gpio(config_.abs_spi_cs_gpio_pin);
 #endif
+    for (auto& encoder : encoders) {
+        Stm32Gpio pwm_pin = get_gpio(encoder.config_.pwm_gpio_pin);
+        if (encoder.config_.pwm_phase_init && pwm_pin.port_ == abs_spi_cs_gpio_.port_ &&
+                pwm_pin.pin_mask_ == abs_spi_cs_gpio_.pin_mask_) {
+            set_error(ERROR_PWM_CONFIG);
+            return;
+        }
+    }
     abs_spi_cs_gpio_.config(GPIO_MODE_OUTPUT_PP, GPIO_PULLUP);
 
     // Write pin high
     abs_spi_cs_gpio_.write(true);
+}
+
+void Encoder::pwm_setup() {
+    if (!config_.pwm_phase_init) {
+        return;
+    }
+    pwm_gpio_ = get_gpio(config_.pwm_gpio_pin);
+    if (mode_ != MODE_INCREMENTAL || !pwm_gpio_) {
+        set_error(ERROR_PWM_CONFIG);
+        return;
+    }
+    auto gpio_mode = odrv.config_.gpio_modes[config_.pwm_gpio_pin];
+    if (gpio_mode != ODrive::GPIO_MODE_DIGITAL &&
+            gpio_mode != ODrive::GPIO_MODE_DIGITAL_PULL_UP &&
+            gpio_mode != ODrive::GPIO_MODE_DIGITAL_PULL_DOWN) {
+        set_error(ERROR_PWM_CONFIG);
+        return;
+    }
+    for (auto& axis : axes) {
+        auto& encoder = axis.encoder_;
+        bool spi_conflict = (encoder.config_.mode & MODE_FLAG_ABS) &&
+                encoder.config_.abs_spi_cs_gpio_pin == config_.pwm_gpio_pin;
+        bool step_conflict = (axis.config_.enable_step_dir || axis.config_.step_dir_always_on) &&
+                (axis.config_.step_gpio_pin == config_.pwm_gpio_pin ||
+                 axis.config_.dir_gpio_pin == config_.pwm_gpio_pin);
+        bool endstop_conflict =
+                (axis.min_endstop_.config_.enabled && axis.min_endstop_.config_.gpio_num == config_.pwm_gpio_pin) ||
+                (axis.max_endstop_.config_.enabled && axis.max_endstop_.config_.gpio_num == config_.pwm_gpio_pin);
+        if (spi_conflict || step_conflict || endstop_conflict) {
+            set_error(ERROR_PWM_CONFIG);
+            return;
+        }
+    }
+    // A floating/unpowered P input must stay quiet instead of synthesising frames.
+    pwm_gpio_.config(GPIO_MODE_INPUT, GPIO_PULLDOWN);
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+    if (!pwm_gpio_.subscribe(true, true, enc_pwm_cb_wrapper, this)) {
+        set_error(ERROR_PWM_CONFIG);
+        return;
+    }
+    pwm_capture_active_ = true;
+}
+
+void Encoder::pwm_edge() {
+    pwm_capture_.edge(pwm_gpio_.read(), DWT->CYCCNT,
+                      static_cast<uint16_t>(timer_->Instance->CNT));
+}
+
+std::tuple<uint32_t, float, int32_t, bool> Encoder::get_pwm_sample() {
+    pwm_phase::Frame frame;
+    int32_t count;
+    CRITICAL_SECTION() {
+        frame = pwm_capture_.snapshot();
+        count = shadow_count_ + static_cast<int16_t>(frame.count - tim_cnt_sample_);
+    }
+    bool valid = pwm_capture_active_ && pwm_have_valid_frame_ &&
+            pwm_phase::valid_frame(frame, SystemCoreClock) &&
+            pwm_phase::fresh(DWT->CYCCNT, frame.timestamp, SystemCoreClock / 50);
+    float duty = valid ? static_cast<float>(frame.high) / static_cast<float>(frame.period) : 0.0f;
+    return {frame.sequence, duty, count, valid};
+}
+
+bool Encoder::update_pwm_phase() {
+    if (!config_.pwm_phase_init) {
+        return true;
+    }
+    if (!pwm_capture_active_ || mode_ != MODE_INCREMENTAL) {
+        set_error(ERROR_PWM_CONFIG);
+        return false;
+    }
+    pwm_phase::Frame frame;
+    CRITICAL_SECTION() {
+        frame = pwm_capture_.snapshot();
+    }
+    uint32_t now = DWT->CYCCNT;
+    pwm_phase::Mapping mapping{config_.pwm_counts_per_period, config_.pwm_duty_min,
+                              config_.pwm_duty_max, config_.pwm_direction,
+                              config_.pwm_count_offset};
+    if (config_.pwm_phase_calibrated &&
+            !mapping.valid(config_.cpr, axis_->motor_.config_.pole_pairs)) {
+        is_ready_ = false;
+        set_error(ERROR_PWM_CONFIG);
+        return false;
+    }
+    if (frame.sequence != pwm_frame_count_) {
+        pwm_frame_count_ = frame.sequence;
+        bool valid = pwm_phase::valid_frame(frame, SystemCoreClock);
+        float phase_count = 0.0f;
+        if (valid) {
+            pwm_period_ = static_cast<float>(frame.period) / static_cast<float>(SystemCoreClock);
+            pwm_duty_ = static_cast<float>(frame.high) / static_cast<float>(frame.period);
+            pwm_duty_min_seen_ = std::min(pwm_duty_min_seen_, pwm_duty_);
+            pwm_duty_max_seen_ = std::max(pwm_duty_max_seen_, pwm_duty_);
+            pwm_capture_count_ = shadow_count_ + static_cast<int16_t>(frame.count - tim_cnt_sample_);
+            valid = !config_.pwm_phase_calibrated || mapping.decode(pwm_duty_, &phase_count);
+        }
+        if (!valid) {
+            ++pwm_invalid_frames_;
+            pwm_startup_.reset();
+        } else {
+            pwm_have_valid_frame_ = true;
+            pwm_last_valid_timestamp_ = frame.timestamp;
+            if (config_.pwm_phase_calibrated && config_.pre_calibrated &&
+                    !pwm_phase_initialized_ && !axis_->motor_.is_armed_ && error_ == ERROR_NONE &&
+                    pwm_startup_.feed(phase_count, pwm_capture_count_, mapping.counts)) {
+                set_circular_count(pwm_startup_.circular_count(shadow_count_, config_.cpr), false);
+                pwm_phase_initialized_ = true;
+                is_ready_ = true;
+            }
+        }
+    }
+    pwm_valid_ = pwm_have_valid_frame_ &&
+            pwm_phase::fresh(now, pwm_last_valid_timestamp_, SystemCoreClock / 50);
+    if (!pwm_valid_) {
+        // Do not make an old frame appear fresh when CYCCNT wraps again.
+        pwm_have_valid_frame_ = false;
+    }
+    if (config_.pwm_phase_calibrated && !pwm_valid_) {
+        bool was_initialized = pwm_phase_initialized_;
+        pwm_phase_initialized_ = false;
+        pwm_startup_.reset();
+        is_ready_ = false;
+        if (was_initialized && axis_->motor_.is_armed_) {
+            set_error(ERROR_PWM_SIGNAL_LOST);
+            return false;
+        }
+    }
+    return true;
 }
 
 // Note that this may return counts +1 or -1 without any wrapping
@@ -649,6 +798,15 @@ int32_t Encoder::hall_model(float internal_pos) {
 }
 
 bool Encoder::update() {
+    // Validate before any CPR modulo, including while PWM has no signal yet.
+    if (config_.pwm_phase_init && config_.pwm_phase_calibrated &&
+            !pwm_phase::Mapping{config_.pwm_counts_per_period, config_.pwm_duty_min,
+                                config_.pwm_duty_max, config_.pwm_direction,
+                                config_.pwm_count_offset}.valid(config_.cpr, axis_->motor_.config_.pole_pairs)) {
+        is_ready_ = false;
+        set_error(ERROR_PWM_CONFIG);
+        return false;
+    }
     // update internal encoder state.
     int32_t delta_enc = 0;
     int32_t pos_abs_latched = pos_abs_; //LATCH
@@ -762,6 +920,10 @@ bool Encoder::update() {
     shadow_count_ += delta_enc;
     count_in_cpr_ += delta_enc;
     count_in_cpr_ = mod(count_in_cpr_, config_.cpr);
+
+    if (!update_pwm_phase()) {
+        return false;
+    }
 
     if(mode_ & MODE_FLAG_ABS)
         count_in_cpr_ = pos_abs_latched;

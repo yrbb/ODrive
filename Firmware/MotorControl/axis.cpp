@@ -141,7 +141,7 @@ void Axis::set_step_dir_active(bool active) {
         // Unsubscribe from step GPIO
         // TODO: if we change the GPIO while the subscription is active and then
         // unsubscribe then the unsubscribe is for the wrong pin.
-        step_gpio_.unsubscribe();
+        step_gpio_.unsubscribe(step_cb_wrapper, this);
     }
 }
 

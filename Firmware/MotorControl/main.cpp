@@ -83,12 +83,15 @@ void StatusLedController::update() {
 #endif
 }
 
-static bool config_read_all() {
+static bool config_read_all(bool legacy_encoder = false) {
+    static_assert(offsetof(Encoder::Config_t, pwm_phase_init) == 88,
+                  "Legacy encoder NVM prefix must retain its original ARM layout");
     bool success = board_read_config() &&
            config_manager.read(&odrv.config_) &&
            config_manager.read(&odrv.can_.config_);
     for (size_t i = 0; (i < AXIS_COUNT) && success; ++i) {
-        success = config_manager.read(&encoders[i].config_) &&
+        success = config_manager.read(&encoders[i].config_, legacy_encoder
+                  ? offsetof(Encoder::Config_t, pwm_phase_init) : sizeof(Encoder::Config_t)) &&
                   config_manager.read(&axes[i].sensorless_estimator_.config_) &&
                   config_manager.read(&axes[i].controller_.config_) &&
                   config_manager.read(&axes[i].trap_traj_.config_) &&
@@ -666,8 +669,16 @@ extern "C" int main(void) {
     size_t config_size = 0;
     bool success = config_manager.start_load()
             && config_read_all()
-            && config_manager.finish_load(&config_size)
-            && config_apply_all();
+            && config_manager.finish_load(&config_size);
+    if (!success) {
+        // The PWM settings extend Encoder::Config_t without changing its old prefix.
+        // Verify the old CRC before applying any legacy settings; new fields stay off.
+        config_clear_all();
+        success = config_manager.start_load()
+                && config_read_all(true)
+                && config_manager.finish_load(&config_size);
+    }
+    success = success && config_apply_all();
     if (success) {
         odrv.user_config_loaded_ = config_size;
     } else {

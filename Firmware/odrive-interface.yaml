@@ -1246,8 +1246,21 @@ interfaces:
           ABS_SPI_COM_FAIL:
           ABS_SPI_NOT_READY:
           HALL_NOT_CALIBRATED_YET:
+          PWM_CONFIG:
+            doc: Invalid PWM phase mapping, GPIO mode, or conflicting GPIO subscription.
+          PWM_SIGNAL_LOST:
+            doc: PWM electrical-angle signal became invalid or stale while the motor was armed.
       is_ready: readonly bool
       index_found: readonly bool
+      pwm_valid: readonly bool
+      pwm_phase_initialized: readonly bool
+      pwm_period: {type: readonly float32, unit: s}
+      pwm_duty: readonly float32
+      pwm_duty_min_seen: readonly float32
+      pwm_duty_max_seen: readonly float32
+      pwm_capture_count: {type: readonly int32, doc: AB count at the beginning of the last encoded PWM frame.}
+      pwm_frame_count: readonly uint32
+      pwm_invalid_frames: readonly uint32
       shadow_count: 
         type: readonly int32
         unit: counts
@@ -1357,7 +1370,22 @@ interfaces:
           sincos_gpio_pin_cos:
             type: uint16
             doc: Analog cosine signal of a sin/cos encoder. The corresponding GPIO must be in `GPIO_MODE_ANALOG_IN`.
+          pwm_phase_init:
+            type: bool
+            doc: Capture PWM electrical angle for stationary startup of an incremental encoder. Requires reboot; defaults to disabled. The GPIO must be digital input.
+          pwm_phase_calibrated:
+            type: bool
+            doc: The duty mapping has been measured against the saved AB phase reference. Requires encoder pre_calibrated to initialise phase.
+          pwm_gpio_pin: {type: uint16, doc: PWM angle input GPIO; requires reboot. Must not also be a SPI CS, step/dir, or endstop input.}
+          pwm_counts_per_period: {type: int32, doc: AB counts per PWM angle cycle; must equal cpr / motor pole_pairs.}
+          pwm_duty_min: {type: float32, doc: Measured PWM duty at the beginning of its angle range.}
+          pwm_duty_max: {type: float32, doc: Measured PWM duty at the end of its angle range.}
+          pwm_direction: {type: int32, doc: PWM angle direction relative to AB count; either -1 or +1.}
+          pwm_count_offset: {type: float32, doc: PWM zero in counts relative to the saved AB calibration reference.}
     functions:
+      get_pwm_sample:
+        out: {sequence: uint32, duty: float32, count: int32, valid: bool}
+        doc: Returns one coherent PWM frame and its simultaneous AB count for calibration.
       set_linear_count:
         in:
           count: 

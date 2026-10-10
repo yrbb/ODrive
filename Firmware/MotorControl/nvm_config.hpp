@@ -72,11 +72,13 @@ public:
      * will know the final verdict by the return value of finish_load().
      */
     template<typename T>
-    bool read(T* val) {
+    bool read(T* val, size_t size = sizeof(T)) {
         if (load_state != 1) {
             return (load_state = kLoadStateFailed), false;
         }
-        size_t size = sizeof(T);
+        if (size > sizeof(T)) {
+            return (load_state = kLoadStateFailed), false;
+        }
         if (NVM_read(load_offset, (uint8_t *)val, size) != 0)
             return (load_state = kLoadStateFailed), false;
         load_crc16 = calc_crc16<CONFIG_CRC16_POLYNOMIAL>(load_crc16, (uint8_t *)val, size);

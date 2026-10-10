@@ -8,6 +8,7 @@ class Encoder;
 #include "utils.hpp"
 #include <autogen/interfaces.hpp>
 #include "component.hpp"
+#include "pwm_phase.hpp"
 
 
 class Encoder : public ODriveIntf::EncoderIntf {
@@ -47,6 +48,16 @@ public:
 
         // custom setters
         Encoder* parent = nullptr;
+
+        // Append only: the preceding 88-byte ARM layout is also read from legacy NVM.
+        bool pwm_phase_init = false;
+        bool pwm_phase_calibrated = false;
+        uint16_t pwm_gpio_pin = 7;
+        int32_t pwm_counts_per_period = 1024;
+        float pwm_duty_min = 0.02f;
+        float pwm_duty_max = 0.98f;
+        int32_t pwm_direction = -1;
+        float pwm_count_offset = 0.0f;
         void set_use_index(bool value) { use_index = value; parent->set_idx_subscribe(); }
         void set_find_idx_on_lockin_only(bool value) { find_idx_on_lockin_only = value; parent->set_idx_subscribe(); }
         void set_abs_spi_cs_gpio_pin(uint16_t value) { abs_spi_cs_gpio_pin = value; parent->abs_spi_cs_pin_init(); }
@@ -82,6 +93,10 @@ public:
     void decode_hall_samples();
     int32_t hall_model(float internal_pos);
     bool update();
+    void pwm_setup();
+    void pwm_edge();
+    bool update_pwm_phase();
+    std::tuple<uint32_t, float, int32_t, bool> get_pwm_sample() override;
 
     TIM_HandleTypeDef* timer_;
     Stm32Gpio index_gpio_;
@@ -110,6 +125,22 @@ public:
     float calib_scan_response_ = 0.0f; // debug report from offset calib
     int32_t pos_abs_ = 0;
     float spi_error_rate_ = 0.0f;
+
+    bool pwm_valid_ = false;
+    bool pwm_phase_initialized_ = false;
+    float pwm_period_ = 0.0f;
+    float pwm_duty_ = 0.0f;
+    float pwm_duty_min_seen_ = 1.0f;
+    float pwm_duty_max_seen_ = 0.0f;
+    int32_t pwm_capture_count_ = 0;
+    uint32_t pwm_frame_count_ = 0;
+    uint32_t pwm_invalid_frames_ = 0;
+    Stm32Gpio pwm_gpio_;
+    pwm_phase::Capture pwm_capture_;
+    pwm_phase::Startup pwm_startup_;
+    uint32_t pwm_last_valid_timestamp_ = 0;
+    bool pwm_have_valid_frame_ = false;
+    bool pwm_capture_active_ = false;
 
     OutputPort<float> pos_estimate_ = 0.0f; // [turn]
     OutputPort<float> vel_estimate_ = 0.0f; // [turn/s]

@@ -364,3 +364,50 @@ Sometimes the encoder takes longer than the ODrive to start, in which case you n
 If you are having calibration problems - make sure your magnet is centered on the axis of rotation on the motor, some users report this has a significant impact on calibration. 
 Also make sure your magnet height is within range of the spec sheet.
 
+PWM electrical-angle startup with AB feedback
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+An incremental encoder may provide a PWM output representing one electrical
+angle cycle. This firmware can use that output to establish the motor phase
+without rotating the shaft after power-up. AB remains the source of running
+position and velocity; the linear position starts at zero. A repeated electrical
+angle does not recover a unique mechanical home or a multi-turn position.
+
+The feature is optional and disabled by default. Connect P to a digital input
+(GPIO7 / PA15 on the tested M0 board). Keep that GPIO out of SPI CS, STEP/DIR,
+and endstop assignments. GPIOs on the same EXTI line also cannot have two
+active interrupt consumers. Encoder supply and signal levels must match the
+encoder and board; the tested encoder produces valid output at 5 V supply.
+
+First calibrate the motor and AB phase using the encoder's Z reference and save
+the result. The following one-time procedure measures the PWM mapping against
+that reference, rotates axis0 slowly in both directions with a 2 A current limit,
+saves the mapping, and checks stationary startup::
+
+    python -m tools.encoder_pwm_phase_calibrate --serial SERIAL --output BACKUP_DIRECTORY
+
+Run this command from the repository root with an installed ``odrive`` Python
+package. Both axes must be idle, automatic startup motion disabled, and axis0
+must have a saved AB/Z calibration with ``use_index_offset=True``. Recalibrate
+after changing the motor, encoder alignment, or A/B wiring.
+
+The resulting configuration enables ``encoder.config.pwm_phase_init`` and
+``pwm_phase_calibrated`` and disables ``use_index``. ``pwm_counts_per_period``
+must equal ``cpr / motor.pole_pairs``. The measured duty limits, direction and
+count offset describe the PWM angle relative to the saved AB phase reference.
+GPIO and enable changes require saving and rebooting. Existing configurations
+are loaded using their original CRC; PWM remains disabled during migration.
+
+On startup, sixteen consistent valid frames establish the circular phase count
+without changing the AB linear count or energising the motor. The input accepts
+500--2000 Hz pulses. ``pwm_phase_initialized`` and ``is_ready`` indicate that the
+phase reference is available; ``index_found`` remains false. Automatic motor
+motion and closed-loop startup are independent settings and are not enabled by
+the calibration tool.
+
+Missing or invalid P prevents startup readiness. If valid frames stop for 20 ms
+while the motor is armed, ``PWM_SIGNAL_LOST`` invalidates the phase and stops
+the motor. When idle, restoring a valid signal allows stationary reinitialisation.
+``PWM_CONFIG`` reports an invalid mapping or GPIO conflict. Diagnostic properties
+include ``pwm_valid``, ``pwm_duty``, ``pwm_period`` and ``pwm_invalid_frames``;
+``get_pwm_sample()`` returns one coherent frame and its simultaneous AB count.
