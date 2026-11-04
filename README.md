@@ -1,3 +1,7 @@
+## v1.1 自定义板
+
+v1.1 新板支持 M0/M1 独立选择 Hall、ABZ、Hall+AB、ABZP、SINCOS 及原有 SPI 编码器模式。构建配置使用 `Firmware/tup.config.v1_1`，接线、模式切换和双轴标定见 [v1.1 编码器说明](docs/hall_ab_m0.md)。[ABZP 配置说明](docs/abzp.md)。NVM 版本 7，**包括旧板 `v3.6-56V` 在内的所有构建**都拒绝加载旧配置，需要先备份，再重新配置和标定；不是仅影响 v1.1。ABZP 的 P 改接 GPIO1/PA0、GPIO2/PA1，关闭 UART A，保留刹车 PWM。见[本次修复与迁移说明](docs/encoder_capture_fixes.md)。
+
 ## Important Note
 
 The firmware in this repository is compatible with the ODrive v3.x (NRND) and is no longer under active development.

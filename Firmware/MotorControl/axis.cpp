@@ -128,10 +128,6 @@ void Axis::decode_step_dir_pins() {
 
 // @brief (de)activates step/dir input
 void Axis::set_step_dir_active(bool active) {
-#if HALL_AB_M0_TEST
-    step_dir_active_ = false; // PA15/PB3 belong exclusively to TIM2 in this build.
-    return;
-#endif
     if (active) {
         // Subscribe to rising edges of the step GPIO
         if (!step_gpio_.subscribe(true, false, step_cb_wrapper, this)) {
@@ -145,7 +141,7 @@ void Axis::set_step_dir_active(bool active) {
         // Unsubscribe from step GPIO
         // TODO: if we change the GPIO while the subscription is active and then
         // unsubscribe then the unsubscribe is for the wrong pin.
-        step_gpio_.unsubscribe();
+        step_gpio_.unsubscribe(step_cb_wrapper, this);
     }
 }
 
@@ -199,7 +195,7 @@ bool Axis::run_lockin_spin(const LockinConfig_t &lockin_config, bool remain_arme
         open_loop_controller_.max_phase_vel_ramp_ = lockin_config.accel;
         open_loop_controller_.target_current_ = motor_.config_.motor_type != Motor::MOTOR_TYPE_GIMBAL ? lockin_config.current : 0.0f;
         open_loop_controller_.target_voltage_ = motor_.config_.motor_type != Motor::MOTOR_TYPE_GIMBAL ? 0.0f : lockin_config.current;
-        open_loop_controller_.target_vel_ = lockin_config.vel;
+        open_loop_controller_.target_vel_ = 0.0f;
         open_loop_controller_.total_distance_ = 0.0f;
 
         motor_.current_control_.enable_current_control_src_ = motor_.config_.motor_type != Motor::MOTOR_TYPE_GIMBAL;
@@ -217,13 +213,41 @@ bool Axis::run_lockin_spin(const LockinConfig_t &lockin_config, bool remain_arme
 
     motor_.arm(&motor_.current_control_);
 
+    // Ramp current and let the rotor settle at phase 0 before accelerating.
+    size_t lock_ms = std::isfinite(lockin_config.ramp_time) && lockin_config.ramp_time > 0.0f
+        ? (size_t)(lockin_config.ramp_time * 2000.0f) : 0;
+    for (size_t i = 0; i < lock_ms; ++i) {
+        if ((requested_state_ != AXIS_STATE_UNDEFINED) || !motor_.is_armed_) {
+            motor_.disarm();
+            return false;
+        }
+        osDelay(1);
+    }
+
+    CRITICAL_SECTION() {
+        open_loop_controller_.total_distance_ = 0.0f;
+        open_loop_controller_.target_vel_ = lockin_config.vel;
+    }
+
     bool subscribed_to_idx_once = false;
+    bool vel_reached = false;
+    float settle_start_dist = 0.0f;
+    float settle_dist = (!lockin_config.finish_on_vel && std::isfinite(lockin_config.ramp_distance))
+        ? std::abs(lockin_config.ramp_distance) : 0.0f;
     bool success = false;
     float dir = lockin_config.vel >= 0.0f ? 1.0f : -1.0f;
 
     while ((requested_state_ == AXIS_STATE_UNDEFINED) && motor_.is_armed_) {
         bool reached_target_vel = std::abs(open_loop_controller_.phase_vel_.any().value_or(0.0f) - lockin_config.vel) <= std::numeric_limits<float>::epsilon();
-        bool reached_target_dist = open_loop_controller_.total_distance_.any().value_or(0.0f) * dir >= lockin_config.finish_distance * dir;
+        float total_dist = open_loop_controller_.total_distance_.any().value_or(0.0f) * dir;
+        if (reached_target_vel && !vel_reached) {
+            vel_reached = true;
+            settle_start_dist = total_dist;
+        }
+        bool settled_target_vel = reached_target_vel && (total_dist - settle_start_dist >= settle_dist);
+        bool reached_target_dist = vel_reached
+            ? (total_dist - settle_start_dist - settle_dist >= lockin_config.finish_distance * dir)
+            : (total_dist >= lockin_config.finish_distance * dir);
 
         // Check if terminal condition is reached
         bool terminal_condition = (reached_target_vel && lockin_config.finish_on_vel)
@@ -242,7 +266,7 @@ bool Axis::run_lockin_spin(const LockinConfig_t &lockin_config, bool remain_arme
         }
 
         if (loop_cb)
-            if (!loop_cb(reached_target_vel))
+            if (!loop_cb(settled_target_vel))
                 break;
 
         // TODO: use new sync function instead
@@ -259,17 +283,18 @@ bool Axis::run_lockin_spin(const LockinConfig_t &lockin_config, bool remain_arme
 
 
 bool Axis::start_closed_loop_control() {
-#if HALL_AB_M0_TEST
-    if (axis_num_ != 0 || config_.enable_sensorless_mode ||
-        controller_.config_.load_encoder_axis != 0 ||
-        (encoder_.mode_ == Encoder::MODE_HALL_AB &&
+    if (!encoder_.config_matches_mode() ||
+        (encoder_.mode_ == Encoder::MODE_ABZP &&
          (!encoder_.is_ready_ || encoder_.error_ != Encoder::ERROR_NONE ||
+          (encoder_.config_.pwm_phase_calibrated && !encoder_.pwm_phase_initialized_))) ||
+        (encoder_.mode_ == Encoder::MODE_HALL_AB &&
+         (config_.enable_sensorless_mode || controller_.config_.load_encoder_axis != axis_num_ ||
+          !encoder_.is_ready_ || encoder_.error_ != Encoder::ERROR_NONE ||
           (encoder_.config_.direction != 1 && encoder_.config_.direction != -1) ||
           motor_.config_.motor_type != Motor::MOTOR_TYPE_HIGH_CURRENT))) {
         error_ |= ERROR_INVALID_STATE;
         return false;
     }
-#endif
     bool sensorless_mode = config_.enable_sensorless_mode;
 
     if (sensorless_mode) {
@@ -352,15 +377,10 @@ bool Axis::stop_closed_loop_control() {
 }
 
 bool Axis::run_closed_loop_control_loop() {
-#if HALL_AB_M0_TEST
-    if (encoder_.mode_ == Encoder::MODE_HALL_AB) {
-        if (!start_closed_loop_control()) {
-            motor_.disarm();
-            return false;
-        }
-    } else
-#endif
-    start_closed_loop_control();
+    if (!start_closed_loop_control()) {
+        motor_.disarm();
+        return false;
+    }
     set_step_dir_active(config_.enable_step_dir);
 
     while ((requested_state_ == AXIS_STATE_UNDEFINED) && motor_.is_armed_) {
@@ -464,7 +484,7 @@ bool Axis::run_homing() {
 }
 
 bool Axis::run_idle_loop() {
-#if HALL_AB_M0_TEST
+#if BOARD_V11
     last_drv_fault_ = UINT32_MAX; // EG3113 has no SPI status registers.
 #else
     last_drv_fault_ = motor_.gate_driver_.get_error();
@@ -498,11 +518,13 @@ void Axis::run_state_machine_loop() {
                 task_chain_[pos++] = AXIS_STATE_IDLE;
             } else if (requested_state_ == AXIS_STATE_FULL_CALIBRATION_SEQUENCE) {
                 task_chain_[pos++] = AXIS_STATE_MOTOR_CALIBRATION;
-                if (encoder_.config_.mode == ODriveIntf::EncoderIntf::MODE_HALL)
+                if (encoder_.config_.mode == Encoder::MODE_HALL || encoder_.config_.mode == Encoder::MODE_HALL_AB)
                     task_chain_[pos++] = AXIS_STATE_ENCODER_HALL_POLARITY_CALIBRATION;
-                if (encoder_.config_.use_index)
+                if ((encoder_.config_.mode == Encoder::MODE_INCREMENTAL || encoder_.config_.mode == Encoder::MODE_ABZP) && encoder_.config_.use_index)
                     task_chain_[pos++] = AXIS_STATE_ENCODER_INDEX_SEARCH;
                 task_chain_[pos++] = AXIS_STATE_ENCODER_OFFSET_CALIBRATION;
+                if (encoder_.config_.mode == Encoder::MODE_HALL_AB)
+                    task_chain_[pos++] = AXIS_STATE_ENCODER_HALL_PHASE_CALIBRATION;
                 task_chain_[pos++] = AXIS_STATE_IDLE;
             } else if (requested_state_ != AXIS_STATE_UNDEFINED) {
                 task_chain_[pos++] = requested_state_;

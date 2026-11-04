@@ -1,0 +1,4 @@
+startup frame 0: wrap calls=0 ready=0
+startup frame 1: wrap calls=0 ready=0
+startup frame 2: wrap calls=114 ready=1
+Assertion failed: (wrap_calls<=8), function main, file main.cpp, line 15.

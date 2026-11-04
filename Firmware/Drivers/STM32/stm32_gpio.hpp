@@ -53,8 +53,8 @@ public:
     /**
      * @brief Unsubscribes from external interrupt on the specified GPIO.
      * 
-     * If no subscription was active for this GPIO, calling this function has no
-     * effect.
+     * Only removes a subscription with the matching callback and context. A
+     * disabled consumer must not release a different consumer's shared GPIO.
      *
      * This function is thread-safe with respect to all other public functions
      * of this class, however it must not be called from an interrupt routine
@@ -63,7 +63,7 @@ public:
      * After this function returns the callback given to subscribe() will no
      * longer be invoked.
      */
-    void unsubscribe();
+    void unsubscribe(void (*callback)(void*), void* ctx);
 
     uint16_t get_pin_number() {
         uint16_t pin_number = 0;

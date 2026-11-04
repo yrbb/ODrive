@@ -1,5 +1,6 @@
 
 #include "stm32_gpio.hpp"
+#include "stm32_system.h"
 
 #define N_EXTI 16
 
@@ -102,6 +103,7 @@ bool Stm32Gpio::config(uint32_t mode, uint32_t pull, uint32_t speed) {
 }
 
 bool Stm32Gpio::subscribe(bool rising_edge, bool falling_edge, void (*callback)(void*), void* ctx) {
+    if (!*this) return false;
     uint32_t pin_number = get_pin_number();
     if (pin_number >= N_EXTI) {
         return false; // invalid pin number
@@ -109,10 +111,11 @@ bool Stm32Gpio::subscribe(bool rising_edge, bool falling_edge, void (*callback)(
 
     struct subscription_t& subscription = subscriptions[pin_number];
 
-    GPIO_TypeDef* no_port = nullptr;
-    if (!__atomic_compare_exchange_n(&subscription.port, &no_port, port_, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
-        return false; // already in use
+    CriticalSectionContext critical;
+    if (subscription.port && (subscription.port != port_ || subscription.callback != callback || subscription.ctx != ctx)) {
+        return false; // owned by another consumer
     }
+    subscription.port = port_;
 
     // The following code is mostly taken from HAL_GPIO_Init
     __HAL_RCC_SYSCFG_CLK_ENABLE();
@@ -146,19 +149,21 @@ bool Stm32Gpio::subscribe(bool rising_edge, bool falling_edge, void (*callback)(
     return true;
 }
 
-void Stm32Gpio::unsubscribe() {
+void Stm32Gpio::unsubscribe(void (*callback)(void*), void* ctx) {
+    if (!*this) return;
     uint32_t pin_number = get_pin_number();
     if (pin_number >= N_EXTI) {
         return; // invalid pin number
     }
 
     struct subscription_t& subscription = subscriptions[pin_number];
-
-    if (subscription.port != port_) {
-        return; // the subscription was not for this GPIO
+    uint32_t primask = cpu_enter_critical();
+    if (subscription.port != port_ || subscription.callback != callback || subscription.ctx != ctx) {
+        cpu_exit_critical(primask);
+        return; // The subscription belongs to a different consumer.
     }
 
-    EXTI->IMR |= (uint32_t)pin_mask_;
+    EXTI->IMR &= ~((uint32_t)pin_mask_);
     __HAL_GPIO_EXTI_CLEAR_IT(pin_mask_);
 
     // At this point no more interrupts will be triggered for this GPIO
@@ -166,6 +171,7 @@ void Stm32Gpio::unsubscribe() {
     subscription.callback = nullptr;
     subscription.ctx = nullptr;
     subscription.port = nullptr; // after this line, the subscription can be reused (possibly by another thread)
+    cpu_exit_critical(primask);
 }
 
 void maybe_handle(uint16_t exti_number) {

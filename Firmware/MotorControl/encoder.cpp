@@ -16,6 +16,16 @@ static void enc_index_cb_wrapper(void* ctx) {
     reinterpret_cast<Encoder*>(ctx)->enc_index_cb();
 }
 
+// TIM5 CH1/CH2 requests DMA1 streams 2/4, channel 6 (shared with UART4).
+static Encoder* pwm_owners[2] = {};
+static volatile uint32_t pwm_counts[2] = {};
+
+extern "C" bool encoder_pwm_dma_irq(unsigned channel) {
+    if (channel >= 2 || !pwm_owners[channel]) return false;
+    pwm_owners[channel]->pwm_edge();
+    return true;
+}
+
 bool Encoder::apply_config(ODriveIntf::MotorIntf::MotorType motor_type) {
     config_.parent = this;
 
@@ -33,39 +43,256 @@ bool Encoder::apply_config(ODriveIntf::MotorIntf::MotorType motor_type) {
     return true;
 }
 
-void Encoder::setup() {
-#if HALL_AB_M0_TEST
-    mode_ = config_.mode;
-    if ((axis_->axis_num_ == 0 && mode_ != MODE_INCREMENTAL && mode_ != MODE_HALL_AB) ||
-        (axis_->axis_num_ != 0 && mode_ != MODE_INCREMENTAL)) {
-        set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+void Encoder::Config_t::set_mode(Mode value) {
+    if (mode == value) return;
+    CRITICAL_SECTION() {
+        if (parent->axis_->current_state_ != Axis::AXIS_STATE_IDLE || parent->axis_->motor_.is_armed_) {
+            parent->set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+            return;
+        }
+        mode = value;
+        pre_calibrated = false;
+        hall_polarity_calibrated = false;
+        hall_ab_calibration = {};
+        pwm_phase_calibrated = false;
+        parent->pwm_phase_initialized_ = false;
+        parent->pwm_capture_active_ = false;
+        parent->pwm_stop();
+        direction = 0;
+        phase_offset = 0;
+        phase_offset_float = 0.0f;
+        hall_edge_phcnt = hall_edge_defaults;
+        use_index = false;
+        parent->is_ready_ = false;
+        parent->index_found_ = false;
+        parent->index_pending_ = false;
+        parent->hall_ab_offset_valid_ = false;
+        parent->hall_ab_tracker_ = {};
+        parent->mode_changed_ = true;
+        parent->index_gpio_.unsubscribe(enc_index_cb_wrapper, parent);
+    }
+}
+
+void Encoder::Config_t::set_use_index(bool value) {
+    if (value && mode != MODE_INCREMENTAL && mode != MODE_ABZP) {
+        parent->set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
         return;
     }
-    if (mode_ == MODE_HALL_AB) {
-        config_.use_index = false;
-        is_ready_ = false; // wait for a valid, stable Hall sample
+    use_index = value;
+    parent->set_idx_subscribe();
+}
+
+void Encoder::Config_t::set_abs_spi_cs_gpio_pin(uint16_t value) {
+    if (abs_spi_cs_gpio_pin == value) return;
+    CRITICAL_SECTION() {
+        if (parent->axis_->current_state_ != Axis::AXIS_STATE_IDLE || parent->axis_->motor_.is_armed_) {
+            parent->set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+            return;
+        }
+        abs_spi_cs_gpio_pin = value;
+        pre_calibrated = false;
+        parent->is_ready_ = false;
+        parent->mode_changed_ = true;
+    }
+}
+
+bool Encoder::Config_t::prepare_pwm_config_change() {
+    if (parent->axis_->current_state_ != Axis::AXIS_STATE_IDLE || parent->axis_->motor_.is_armed_) {
+        parent->set_error(ERROR_PWM_CONFIG);
+        return false;
+    }
+    pwm_phase_calibrated = false;
+    if (parent->mode_ == MODE_ABZP) {
+        parent->is_ready_ = parent->pwm_phase_initialized_ = false;
+        parent->pwm_startup_.reset();
+    }
+    return true;
+}
+
+void Encoder::Config_t::set_pwm_phase_calibrated(bool value) {
+    CRITICAL_SECTION() {
+        if (pwm_phase_calibrated == value) return;
+        if (!prepare_pwm_config_change()) return;
+        if (value && !pwm_phase::Mapping{pwm_counts_per_period, pwm_duty_min,
+                pwm_duty_max, pwm_direction, pwm_count_offset}.valid(cpr, parent->axis_->motor_.config_.pole_pairs)) {
+            parent->set_error(ERROR_PWM_CONFIG);
+            return;
+        }
+        pwm_phase_calibrated = value;
+        parent->set_idx_subscribe();
+    }
+}
+
+void Encoder::Config_t::set_pwm_gpio_pin(uint16_t value) {
+    if (pwm_gpio_pin == value) return;
+    CRITICAL_SECTION() {
+        if (!prepare_pwm_config_change()) return;
+        pwm_gpio_pin = value;
+        parent->mode_changed_ = true;
+        parent->pwm_stop();
+        parent->pwm_capture_active_ = false;
+    }
+}
+
+bool Encoder::validate_pwm_config() {
+    auto pin = config_.pwm_gpio_pin;
+    if (pin >= GPIO_COUNT || !get_gpio(pin) || config_.cpr <= 0 ||
+            axis_->motor_.config_.pole_pairs <= 0 ||
+            config_.cpr % axis_->motor_.config_.pole_pairs != 0) return false;
+    if (pin != 1 && pin != 2) return false;
+#if HW_VERSION_MAJOR != 3 || HW_VERSION_MINOR < 3
+    return false;
+#endif
+    if (fibre::is_endpoint_ref_valid(odrv.config_.pwm_mappings[pin - 1].endpoint)) return false;
+    if (odrv.config_.enable_uart_a && (pin == 1 || pin == 2)) return false;
+    auto gpio_mode = odrv.config_.gpio_modes[pin];
+    if (gpio_mode != ODrive::GPIO_MODE_DIGITAL && gpio_mode != ODrive::GPIO_MODE_DIGITAL_PULL_UP &&
+            gpio_mode != ODrive::GPIO_MODE_DIGITAL_PULL_DOWN) return false;
+    if (odrv.config_.error_gpio_pin == pin) return false;
+    for (const auto& axis : axes) {
+        const auto& encoder = axis.encoder_;
+        if ((encoder.config_.mode & MODE_FLAG_ABS) && encoder.config_.abs_spi_cs_gpio_pin == pin) return false;
+        if (&axis != axis_ && encoder.config_.mode == MODE_ABZP &&
+                encoder.config_.pwm_gpio_pin == pin) return false;
+        if ((axis.config_.enable_step_dir || axis.config_.step_dir_always_on) &&
+                (axis.config_.step_gpio_pin == pin || axis.config_.dir_gpio_pin == pin)) return false;
+        if ((axis.min_endstop_.config_.enabled && axis.min_endstop_.config_.gpio_num == pin) ||
+            (axis.max_endstop_.config_.enabled && axis.max_endstop_.config_.gpio_num == pin) ||
+            axis.mechanical_brake_.config_.gpio_num == pin) return false;
+    }
+    return !config_.pwm_phase_calibrated || pwm_phase::Mapping{config_.pwm_counts_per_period,
+        config_.pwm_duty_min, config_.pwm_duty_max, config_.pwm_direction, config_.pwm_count_offset}.valid(
+            config_.cpr, axis_->motor_.config_.pole_pairs);
+}
+
+void Encoder::Config_t::set_pwm_counts_per_period(int32_t value) {
+    CRITICAL_SECTION() {
+        if (pwm_counts_per_period != value && prepare_pwm_config_change()) pwm_counts_per_period = value;
+    }
+}
+
+void Encoder::Config_t::set_pwm_duty_min(float value) {
+    CRITICAL_SECTION() {
+        if (pwm_duty_min != value && prepare_pwm_config_change()) pwm_duty_min = value;
+    }
+}
+
+void Encoder::Config_t::set_pwm_duty_max(float value) {
+    CRITICAL_SECTION() {
+        if (pwm_duty_max != value && prepare_pwm_config_change()) pwm_duty_max = value;
+    }
+}
+
+void Encoder::Config_t::set_pwm_direction(int32_t value) {
+    CRITICAL_SECTION() {
+        if (pwm_direction != value && prepare_pwm_config_change()) pwm_direction = value;
+    }
+}
+
+void Encoder::Config_t::set_pwm_count_offset(float value) {
+    CRITICAL_SECTION() {
+        if (pwm_count_offset != value && prepare_pwm_config_change()) pwm_count_offset = value;
+    }
+}
+
+bool Encoder::config_matches_mode() {
+    if (mode_changed_ || config_.mode != mode_) {
+        is_ready_ = false;
+        return false;
+    }
+    return true;
+}
+
+bool Encoder::validate_config() {
+    if (config_.cpr <= 0) return false;
+    switch (mode_) {
+        case MODE_INCREMENTAL:
+            return true;
+        case MODE_ABZP:
+            return validate_pwm_config();
+        case MODE_HALL:
+            return axis_->motor_.config_.pole_pairs > 0 &&
+                   static_cast<int64_t>(config_.cpr) == 6LL * axis_->motor_.config_.pole_pairs;
+        case MODE_HALL_AB:
+            return uses_dedicated_hall && axis_->motor_.config_.pole_pairs > 0 &&
+                   axis_->motor_.config_.motor_type == Motor::MOTOR_TYPE_HIGH_CURRENT &&
+                   axis_->controller_.config_.load_encoder_axis == axis_->axis_num_;
+        case MODE_SINCOS: {
+            auto sin = config_.sincos_gpio_pin_sin;
+            auto cos = config_.sincos_gpio_pin_cos;
+            return config_.cpr == 6283 && sin != cos && sin < GPIO_COUNT && cos < GPIO_COUNT &&
+                   get_gpio(sin) && get_gpio(cos) &&
+                   channel_from_gpio(get_gpio(sin)) != UINT16_MAX &&
+                   channel_from_gpio(get_gpio(cos)) != UINT16_MAX &&
+                   odrv.config_.gpio_modes[sin] == ODrive::GPIO_MODE_ANALOG_IN &&
+                   odrv.config_.gpio_modes[cos] == ODrive::GPIO_MODE_ANALOG_IN &&
+                   !(odrv.config_.enable_uart_a && (sin == 1 || sin == 2 || cos == 1 || cos == 2));
+        }
+        case MODE_SPI_ABS_CUI:
+        case MODE_SPI_ABS_AMS:
+        case MODE_SPI_ABS_RLS:
+        case MODE_SPI_ABS_MA732:
+        case MODE_SPI_ABS_AEAT: {
+            // shortcut: AEAT uses a 12-bit SSI position plus status/parity in one word;
+            // add variable-length SSI framing before supporting other resolutions.
+            if (mode_ == MODE_SPI_ABS_CUI) {
+                if (config_.cpr != 4096 && config_.cpr != 16384) return false;
+            } else if (config_.cpr != (mode_ == MODE_SPI_ABS_AEAT ? 4096 : 16384)) return false;
+            auto cs = config_.abs_spi_cs_gpio_pin;
+            if (cs >= GPIO_COUNT || !get_gpio(cs) ||
+                cs == odrv.config_.error_gpio_pin ||
+                odrv.config_.gpio_modes[cs] != ODrive::GPIO_MODE_DIGITAL) return false;
+#if BOARD_V11
+            if (cs != 7 && cs != 8) return false;
+#endif
+            for (const auto& axis : axes) {
+                if (&axis == axis_) continue;
+                if (axis.encoder_.config_.mode == MODE_ABZP && axis.encoder_.config_.pwm_gpio_pin == cs) return false;
+                if ((axis.encoder_.config_.mode & MODE_FLAG_ABS) &&
+                    axis.encoder_.config_.abs_spi_cs_gpio_pin == cs) return false;
+            }
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+void Encoder::setup() {
+    mode_ = config_.mode;
+    if (mode_ != MODE_INCREMENTAL && mode_ != MODE_ABZP) config_.use_index = false;
+    if (!validate_config()) {
+        is_ready_ = false;
+        set_error(mode_ == MODE_ABZP ? ERROR_PWM_CONFIG : ERROR_UNSUPPORTED_ENCODER_MODE);
+        return;
+    }
+    if (mode_ == MODE_HALL_AB || mode_ == MODE_ABZP) {
+        is_ready_ = false; // wait for the selected startup reference
         hall_ab_offset_valid_ = false;
         hall_ab_tracker_ = {};
     }
-#endif
-    HAL_TIM_Encoder_Start(timer_, TIM_CHANNEL_ALL);
+    if (mode_ == MODE_HALL_AB)
+        hall_ab_tracker_.prepare(config_.hall_ab_calibration);
+    if (mode_ == MODE_INCREMENTAL || mode_ == MODE_HALL_AB || mode_ == MODE_ABZP)
+        HAL_TIM_Encoder_Start(timer_, TIM_CHANNEL_ALL);
     set_idx_subscribe();
-
-    mode_ = config_.mode;
+    if (mode_ == MODE_ABZP) pwm_setup();
 
     spi_task_.config = {
         .Mode = SPI_MODE_MASTER,
         .Direction = SPI_DIRECTION_2LINES,
         .DataSize = SPI_DATASIZE_16BIT,
         .CLKPolarity = (mode_ == MODE_SPI_ABS_AEAT || mode_ == MODE_SPI_ABS_MA732) ? SPI_POLARITY_HIGH : SPI_POLARITY_LOW,
-        .CLKPhase = SPI_PHASE_2EDGE,
+        .CLKPhase = mode_ == MODE_SPI_ABS_AEAT ? SPI_PHASE_1EDGE : SPI_PHASE_2EDGE,
         .NSS = SPI_NSS_SOFT,
-        .BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16,
+        .BaudRatePrescaler = mode_ == MODE_SPI_ABS_CUI ? SPI_BAUDRATEPRESCALER_32 : SPI_BAUDRATEPRESCALER_16,
         .FirstBit = SPI_FIRSTBIT_MSB,
         .TIMode = SPI_TIMODE_DISABLE,
         .CRCCalculation = SPI_CRCCALCULATION_DISABLE,
         .CRCPolynomial = 10,
     };
+
+    spi_task_.cs_delay_us = mode_ == MODE_SPI_ABS_AEAT ? 1 : 0;
 
     if (mode_ == MODE_SPI_ABS_MA732) {
         abs_spi_dma_tx_[0] = 0x0000;
@@ -73,6 +300,7 @@ void Encoder::setup() {
 
     if(mode_ & MODE_FLAG_ABS){
         abs_spi_cs_pin_init();
+        if (mode_ == MODE_SPI_ABS_AEAT) osDelay(3); // NSL high after power-up.
 
         if (axis_->controller_.config_.anticogging.pre_calibrated) {
             axis_->controller_.anticogging_valid_ = true;
@@ -81,8 +309,11 @@ void Encoder::setup() {
 }
 
 void Encoder::set_error(Error error) {
-#if HALL_AB_M0_TEST
-    if (mode_ == MODE_HALL_AB) {
+    if (mode_ == MODE_ABZP) {
+        pwm_phase_initialized_ = false;
+        pwm_startup_.reset();
+    }
+    if (mode_ == MODE_HALL_AB || mode_ == MODE_ABZP) {
         is_ready_ = false;
         hall_ab_offset_valid_ = false;
         hall_ab_tracker_.ready = false;
@@ -92,7 +323,6 @@ void Encoder::set_error(Error error) {
         phase_vel_.reset();
         axis_->motor_.disarm();
     }
-#endif
     vel_estimate_valid_ = false;
     pos_estimate_valid_ = false;
     error_ |= error;
@@ -100,7 +330,7 @@ void Encoder::set_error(Error error) {
 }
 
 bool Encoder::do_checks(){
-    return error_ == ERROR_NONE;
+    return config_matches_mode() && error_ == ERROR_NONE;
 }
 
 //--------------------
@@ -111,10 +341,31 @@ bool Encoder::do_checks(){
 // TODO: only arm index edge interrupt when we know encoder has powered up
 // (maybe by attaching the interrupt on start search, synergistic with following)
 void Encoder::enc_index_cb() {
-    if (config_.use_index) {
-        set_circular_count(0, false);
-        if (config_.use_index_offset)
-            set_linear_count((int32_t)(config_.index_offset * config_.cpr));
+    if (config_matches_mode() && (mode_ == MODE_INCREMENTAL || mode_ == MODE_ABZP) && config_.use_index) {
+        // Only publish the edge here: resetting counters can interrupt update().
+        index_count_ = static_cast<uint16_t>(timer_->Instance->CNT);
+        index_pending_ = true;
+    }
+    index_gpio_.unsubscribe(enc_index_cb_wrapper, this);
+}
+
+void Encoder::apply_index_event() {
+    CRITICAL_SECTION() {
+        if (!index_pending_) return;
+        index_pending_ = false;
+        if (!config_.use_index || (mode_ != MODE_INCREMENTAL && mode_ != MODE_ABZP)) return;
+        int32_t relative_sample = hall_ab::delta16(static_cast<uint16_t>(tim_cnt_sample_), index_count_);
+        if (config_.use_index_offset) {
+            set_circular_count(relative_sample, false);
+            // Rebase the sampled count without discarding motion since sampling.
+            uint16_t old_sample = static_cast<uint16_t>(tim_cnt_sample_);
+            reset_count_state(static_cast<int32_t>(config_.index_offset * config_.cpr) + relative_sample);
+            timer_->Instance->CNT = static_cast<uint16_t>(timer_->Instance->CNT +
+                static_cast<uint16_t>(shadow_count_) - old_sample);
+        } else {
+            // update() will still add this frame's AB delta when linear counting is preserved.
+            set_circular_count(hall_ab::delta16(static_cast<uint16_t>(shadow_count_), index_count_), false);
+        }
         if (config_.pre_calibrated) {
             is_ready_ = true;
             if(axis_->controller_.config_.anticogging.pre_calibrated){
@@ -128,24 +379,21 @@ void Encoder::enc_index_cb() {
         }
         index_found_ = true;
     }
-
-    // Disable interrupt
-    index_gpio_.unsubscribe();
 }
 
 void Encoder::set_idx_subscribe(bool override_enable) {
-#if HALL_AB_M0_TEST
-    if (config_.mode == MODE_HALL_AB) {
-        index_gpio_.unsubscribe();
+    if (mode_changed_ || config_.mode != mode_ || (mode_ != MODE_INCREMENTAL && mode_ != MODE_ABZP)) {
+        index_gpio_.unsubscribe(enc_index_cb_wrapper, this);
         return;
     }
-#endif
-    if (config_.use_index && (override_enable || !config_.find_idx_on_lockin_only)) {
+    if (config_.use_index && (override_enable || !config_.find_idx_on_lockin_only) &&
+            (mode_ != MODE_ABZP || !config_.pwm_phase_calibrated || override_enable)) {
         if (!index_gpio_.subscribe(true, false, enc_index_cb_wrapper, this)) {
             odrv.misconfigured_ = true;
         }
-    } else if (!config_.use_index || config_.find_idx_on_lockin_only) {
-        index_gpio_.unsubscribe();
+    } else {
+        index_gpio_.unsubscribe(enc_index_cb_wrapper, this);
+        index_pending_ = false;
     }
 }
 
@@ -160,19 +408,22 @@ void Encoder::update_pll_gains() {
 }
 
 void Encoder::check_pre_calibrated() {
-#if HALL_AB_M0_TEST
+    if (!config_matches_mode()) {
+        config_.pre_calibrated = false;
+        return;
+    }
     if (config_.mode == MODE_HALL_AB) {
         config_.pre_calibrated = config_.pre_calibrated && config_.hall_polarity_calibrated &&
             config_.hall_ab_calibration.matches(config_.cpr, axis_->motor_.config_.pole_pairs,
                                                 config_.direction, config_.hall_polarity);
         return;
     }
-#endif
     // TODO: restoring config from python backup is fragile here (ACIM motor type must be set first)
     if (axis_->motor_.config_.motor_type != Motor::MOTOR_TYPE_ACIM) {
         if (!is_ready_)
             config_.pre_calibrated = false;
-        if (mode_ == MODE_INCREMENTAL && !index_found_)
+        if ((mode_ == MODE_INCREMENTAL || mode_ == MODE_ABZP) && !index_found_ &&
+                !(mode_ == MODE_ABZP && config_.pwm_phase_calibrated && pwm_phase_initialized_))
             config_.pre_calibrated = false;
     }
 }
@@ -182,15 +433,25 @@ void Encoder::set_linear_count(int32_t count) {
     // Disable interrupts to make a critical section to avoid race condition
     uint32_t prim = cpu_enter_critical();
 
-    // Update states
-    shadow_count_ = count;
-    pos_estimate_counts_ = (float)count;
-    tim_cnt_sample_ = count;
-
-    //Write hardware last
+    reset_count_state(count);
     timer_->Instance->CNT = count;
 
     cpu_exit_critical(prim);
+}
+
+void Encoder::reset_count_state(int32_t count) {
+    shadow_count_ = count;
+    index_pending_ = false;
+    pos_estimate_counts_ = (float)count;
+    tim_cnt_sample_ = count;
+
+    if (mode_ == MODE_ABZP) {
+        pwm_capture_.reset();
+    pwm_discard_pending_ = true;
+        pwm_frame_count_ = 0;
+        pwm_have_valid_frame_ = pwm_valid_ = pwm_phase_initialized_ = false;
+        pwm_startup_.reset();
+    }
 }
 
 // Function that sets the CPR circular tracking encoder count to a desired 32-bit value.
@@ -212,15 +473,22 @@ void Encoder::set_circular_count(int32_t count, bool update_offset) {
 }
 
 bool Encoder::run_index_search() {
-    config_.use_index = true;
-    index_found_ = false;
-    set_idx_subscribe();
+    if (!config_matches_mode() || (mode_ != MODE_INCREMENTAL && mode_ != MODE_ABZP)) {
+        set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+        return false;
+    }
+    CRITICAL_SECTION() {
+        config_.use_index = true;
+        index_found_ = index_pending_ = false;
+        set_idx_subscribe(true);
+    }
 
     bool success = axis_->run_lockin_spin(axis_->config_.calibration_lockin, false);
     return success;
 }
 
 bool Encoder::run_direction_find() {
+    if (!config_matches_mode()) return false;
     int32_t init_enc_val = shadow_count_;
 
     Axis::LockinConfig_t lockin_config = axis_->config_.calibration_lockin;
@@ -248,7 +516,10 @@ bool Encoder::run_direction_find() {
 
 
 bool Encoder::run_hall_polarity_calibration() {
-#if HALL_AB_M0_TEST
+    if (!config_matches_mode() || (mode_ != MODE_HALL && mode_ != MODE_HALL_AB)) {
+        set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+        return false;
+    }
     if (mode_ == MODE_HALL_AB) {
         if (axis_->motor_.config_.motor_type != Motor::MOTOR_TYPE_HIGH_CURRENT ||
             !(std::isfinite(config_.calib_scan_omega) && config_.calib_scan_omega > 0.0f) ||
@@ -265,15 +536,12 @@ bool Encoder::run_hall_polarity_calibration() {
             is_ready_ = false;
         }
     }
-#endif
     Axis::LockinConfig_t lockin_config = axis_->config_.calibration_lockin;
-#if HALL_AB_M0_TEST
     if (mode_ == MODE_HALL_AB) {
         lockin_config.current = axis_->motor_.config_.calibration_current;
         lockin_config.vel = std::abs(config_.calib_scan_omega);
         lockin_config.accel = std::abs(lockin_config.accel);
     }
-#endif
     lockin_config.finish_distance = lockin_config.vel * 3.0f; // run for 3 seconds
     lockin_config.finish_on_distance = true;
     lockin_config.finish_on_enc_idx = false;
@@ -290,11 +558,9 @@ bool Encoder::run_hall_polarity_calibration() {
     states_seen_count_.fill(0);
     bool success = axis_->run_lockin_spin(lockin_config, false, loop_cb);
     sample_hall_states_ = false;
-#if HALL_AB_M0_TEST
     if (mode_ == MODE_HALL_AB) {
         success = success && axis_->check_for_errors() && odrv.error_ == ODrive::ERROR_NONE;
     }
-#endif
 
     if (success) {
         std::bitset<8> state_seen;
@@ -339,9 +605,11 @@ bool Encoder::run_hall_polarity_calibration() {
 }
 
 bool Encoder::run_hall_phase_calibration() {
-#if HALL_AB_M0_TEST
+    if (!config_matches_mode() || (mode_ != MODE_HALL && mode_ != MODE_HALL_AB)) {
+        set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+        return false;
+    }
     if (mode_ == MODE_HALL_AB) return run_hall_ab_calibration();
-#endif
     Axis::LockinConfig_t lockin_config = axis_->config_.calibration_lockin;
     lockin_config.finish_distance = lockin_config.vel * 30.0f; // run for 30 seconds
     lockin_config.finish_on_distance = true;
@@ -395,9 +663,8 @@ bool Encoder::run_hall_phase_calibration() {
     return success;
 }
 
-#if HALL_AB_M0_TEST
 bool Encoder::uses_m1_encoder_port() const {
-    return timer_ == &htim4;
+    return axis_->axis_num_ == 1;
 }
 
 float Encoder::get_hall_ab_edge(uint8_t edge, bool reverse) {
@@ -406,7 +673,7 @@ float Encoder::get_hall_ab_edge(uint8_t edge, bool reverse) {
 }
 
 bool Encoder::run_hall_ab_calibration() {
-    if (axis_->axis_num_ != 0 || !hall_ab_offset_valid_ || !config_.hall_polarity_calibrated ||
+    if (!config_matches_mode() || mode_ != MODE_HALL_AB || !hall_ab_offset_valid_ || !config_.hall_polarity_calibrated ||
         config_.cpr <= 0 || axis_->motor_.config_.pole_pairs <= 0 ||
         (config_.direction != 1 && config_.direction != -1) ||
         !(config_.hall_ab_calib_max_error > 0.0f && config_.hall_ab_calib_max_error < 0.5f) ||
@@ -435,7 +702,7 @@ bool Encoder::run_hall_ab_calibration() {
         Axis::LockinConfig_t lockin = axis_->config_.calibration_lockin;
         // Always use the explicitly configured motor calibration current.
         lockin.current = axis_->motor_.config_.calibration_current;
-        lockin.ramp_distance = direction * M_PI;
+        lockin.ramp_distance = direction * hall_ab::tau;
         lockin.accel = std::abs(lockin.accel);
         lockin.vel = direction * config_.calib_scan_omega;
         lockin.finish_distance = direction * 3.0f * hall_ab::tau * result.pole_pairs;
@@ -462,7 +729,8 @@ bool Encoder::run_hall_ab_calibration() {
         if (!success) break;
     }
     result.calibrated = success;
-    success = success && result.valid();
+    hall_ab::Tracker tracker;
+    success = success && tracker.prepare(result);
     CRITICAL_SECTION() {
         // A protection IRQ or host cancellation can arrive after the scan's
         // terminal condition. Validate and publish as one transaction.
@@ -473,7 +741,7 @@ bool Encoder::run_hall_ab_calibration() {
                                     config_.direction, config_.hall_polarity);
         hall_ab_collecting_ = false;
         hall_ab_calibrating_ = false;
-        hall_ab_tracker_ = {};
+        hall_ab_tracker_ = success ? tracker : hall_ab::Tracker{};
         is_ready_ = false;
         if (success) config_.hall_ab_calibration = result;
     }
@@ -484,14 +752,21 @@ bool Encoder::run_hall_ab_calibration() {
     return success;
 }
 
-#endif
 
 // @brief Turns the motor in one direction for a bit and then in the other
 // direction in order to find the offset between the electrical phase 0
 // and the encoder state 0.
 bool Encoder::run_offset_calibration() {
+    if (!config_matches_mode() || !validate_config()) {
+        set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+        return false;
+    }
+    CRITICAL_SECTION() {
+        config_.pre_calibrated = false;
+        is_ready_ = false;
+        if (mode_ == MODE_ABZP) config_.pwm_phase_calibrated = false;
+    }
     const float start_lock_duration = 1.0f;
-#if HALL_AB_M0_TEST
     if (mode_ == MODE_HALL_AB) {
         CRITICAL_SECTION() {
             config_.hall_ab_calibration.calibrated = false;
@@ -509,7 +784,6 @@ bool Encoder::run_offset_calibration() {
             return false;
         }
     }
-#endif
 
     // Require index found if enabled
     if (config_.use_index && !index_found_) {
@@ -524,11 +798,10 @@ bool Encoder::run_offset_calibration() {
 
     // We use shadow_count_ to do the calibration, but the offset is used by count_in_cpr_
     // Therefore we have to sync them for calibration
-#if HALL_AB_M0_TEST
-    if (mode_ == MODE_HALL_AB) set_linear_count(count_in_cpr_);
+    if (mode_ == MODE_HALL_AB || mode_ == MODE_INCREMENTAL || mode_ == MODE_ABZP)
+        set_linear_count(count_in_cpr_);
     else
-#endif
-    shadow_count_ = count_in_cpr_;
+        shadow_count_ = count_in_cpr_;
 
     CRITICAL_SECTION() {
         // Reset state variables
@@ -634,41 +907,22 @@ bool Encoder::run_offset_calibration() {
         osDelay(1);
     }
 
-#if HALL_AB_M0_TEST
-    if (mode_ == MODE_HALL_AB) {
-        // Do not let an IRQ disarm between the success check and publishing a
-        // session-valid reference. No interrupted/empty scan may commit.
-        bool success = false;
-        CRITICAL_SECTION() {
-            success = axis_->motor_.is_armed_ &&
-                axis_->requested_state_ == Axis::AXIS_STATE_UNDEFINED && num_steps &&
-                error_ == ERROR_NONE && axis_->check_for_errors() && odrv.error_ == ODrive::ERROR_NONE;
-            axis_->motor_.disarm();
-            if (success) {
-                config_.phase_offset = encvaluesum / num_steps;
-                int32_t residual = encvaluesum - ((int64_t)config_.phase_offset * (int64_t)num_steps);
-                config_.phase_offset_float = (float)residual / (float)num_steps + 0.5f;
-                hall_ab_offset_valid_ = true;
-                is_ready_ = true;
-            }
+    // Check cancellation/protection and publish the calibration atomically for every mode.
+    bool success = false;
+    CRITICAL_SECTION() {
+        success = axis_->motor_.is_armed_ &&
+            axis_->requested_state_ == Axis::AXIS_STATE_UNDEFINED && num_steps &&
+            error_ == ERROR_NONE && axis_->check_for_errors() && odrv.error_ == ODrive::ERROR_NONE;
+        axis_->motor_.disarm();
+        if (success) {
+            config_.phase_offset = encvaluesum / num_steps;
+            int32_t residual = encvaluesum - ((int64_t)config_.phase_offset * (int64_t)num_steps);
+            config_.phase_offset_float = (float)residual / (float)num_steps + 0.5f;
+            if (mode_ == MODE_HALL_AB) hall_ab_offset_valid_ = true;
+            is_ready_ = true;
         }
-        return success;
     }
-#endif
-
-    // Motor disarmed because of an error
-    if (!axis_->motor_.is_armed_) {
-        return false;
-    }
-
-    axis_->motor_.disarm();
-
-    config_.phase_offset = encvaluesum / num_steps;
-    int32_t residual = encvaluesum - ((int64_t)config_.phase_offset * (int64_t)num_steps);
-    config_.phase_offset_float = (float)residual / (float)num_steps + 0.5f;  // add 0.5 to center-align state to phase
-
-    is_ready_ = true;
-    return true;
+    return success;
 }
 
 static bool decode_hall(uint8_t hall_state, int32_t* hall_cnt) {
@@ -684,10 +938,10 @@ static bool decode_hall(uint8_t hall_state, int32_t* hall_cnt) {
 }
 
 void Encoder::sample_now() {
+    if (mode_changed_ || config_.mode != mode_) return;
     switch (mode_) {
-#if HALL_AB_M0_TEST
         case MODE_HALL_AB:
-#endif
+        case MODE_ABZP:
         case MODE_INCREMENTAL: {
             tim_cnt_sample_ = (int16_t)timer_->Instance->CNT;
         } break;
@@ -738,9 +992,7 @@ void Encoder::decode_hall_samples() {
 }
 
 bool Encoder::abs_spi_start_transaction() {
-#if HALL_AB_M0_TEST
-    return false; // This bench profile keeps SPI encoder transactions disabled.
-#endif
+    if (mode_changed_ || config_.mode != mode_ || error_ != ERROR_NONE || !abs_spi_cs_gpio_) return false;
     if (mode_ & MODE_FLAG_ABS){
         if (Stm32SpiArbiter::acquire_task(&spi_task_)) {
             spi_task_.ncs_gpio = abs_spi_cs_gpio_;
@@ -751,7 +1003,7 @@ bool Encoder::abs_spi_start_transaction() {
             spi_task_.on_complete_ctx = this;
             spi_task_.next = nullptr;
             
-            spi_arbiter_->transfer_async(&spi_task_);
+            spi_arbiter_->transfer_async(&spi_task_, HW_VERSION_MAJOR == 3);
         } else {
             return false;
         }
@@ -777,7 +1029,7 @@ uint8_t cui_parity(uint16_t v) {
 void Encoder::abs_spi_cb(bool success) {
     uint16_t pos;
 
-    if (!success) {
+    if (!success || mode_changed_ || config_.mode != mode_) {
         goto done;
     }
 
@@ -785,10 +1037,17 @@ void Encoder::abs_spi_cb(bool success) {
         case MODE_SPI_ABS_AMS: {
             uint16_t rawVal = abs_spi_dma_rx_[0];
             // check if parity is correct (even) and error flag clear
-            // if (ams_parity(rawVal) || ((rawVal >> 14) & 1)) {
-            //     goto done;
-            // }
+            if (ams_parity(rawVal) || ((rawVal >> 14) & 1)) {
+                goto done;
+            }
             pos = rawVal & 0x3fff;
+        } break;
+
+        case MODE_SPI_ABS_AEAT: {
+            // Broadcom pub-005892: 12-bit angle, Ready/MHI/MLO, even parity.
+            uint16_t rawVal = abs_spi_dma_rx_[0];
+            if (ams_parity(rawVal) || (rawVal & 0x0e) != 0x08) goto done;
+            pos = rawVal >> 4;
         } break;
 
         case MODE_SPI_ABS_CUI: {
@@ -798,6 +1057,8 @@ void Encoder::abs_spi_cb(bool success) {
                 goto done;
             }
             pos = rawVal & 0x3fff;
+            // AMT23 sends 12-bit positions left-aligned; parity still covers the full word.
+            if (config_.cpr == 4096) pos >>= 2;
         } break;
 
         case MODE_SPI_ABS_RLS: {
@@ -827,9 +1088,12 @@ done:
 }
 
 void Encoder::abs_spi_cs_pin_init(){
-#if HALL_AB_M0_TEST
-    return; // SPI is disabled for this single-motor bench profile.
-#endif
+    if (mode_changed_ || config_.mode != mode_ || !(mode_ & MODE_FLAG_ABS)) return;
+    if (!validate_config()) {
+        abs_spi_cs_gpio_ = {};
+        set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
+        return;
+    }
     // Decode and init cs pin
 #if HW_VERSION_MAJOR == 4
     if (mode_ == MODE_SPI_ABS_MA732)
@@ -838,10 +1102,181 @@ void Encoder::abs_spi_cs_pin_init(){
 #else
     abs_spi_cs_gpio_ = get_gpio(config_.abs_spi_cs_gpio_pin);
 #endif
-    abs_spi_cs_gpio_.config(GPIO_MODE_OUTPUT_PP, GPIO_PULLUP);
-
-    // Write pin high
+    // Preload the idle level before enabling the output to avoid a CS glitch.
     abs_spi_cs_gpio_.write(true);
+    abs_spi_cs_gpio_.config(GPIO_MODE_OUTPUT_PP, GPIO_PULLUP);
+}
+
+void Encoder::pwm_setup() {
+    if (mode_ != MODE_ABZP) return;
+    if (!validate_pwm_config()) { set_error(ERROR_PWM_CONFIG); return; }
+    unsigned channel = config_.pwm_gpio_pin - 1;
+    if (pwm_owners[channel] && pwm_owners[channel] != this) {
+        set_error(ERROR_PWM_CONFIG);
+        return;
+    }
+    pwm_gpio_ = get_gpio(config_.pwm_gpio_pin);
+    GPIO_InitTypeDef gpio{};
+    gpio.Pin = pwm_gpio_.pin_mask_;
+    gpio.Mode = GPIO_MODE_AF_PP;
+    gpio.Pull = GPIO_PULLDOWN;
+    gpio.Alternate = GPIO_AF2_TIM5;
+    HAL_GPIO_Init(pwm_gpio_.port_, &gpio);
+    TIM_IC_InitTypeDef input{};
+    input.ICPolarity = TIM_INPUTCHANNELPOLARITY_BOTHEDGE;
+    input.ICSelection = TIM_ICSELECTION_DIRECTTI;
+    input.ICPrescaler = TIM_ICPSC_DIV1;
+    if (HAL_TIM_IC_ConfigChannel(&htim5, &input, channel ? TIM_CHANNEL_2 : TIM_CHANNEL_1) != HAL_OK) {
+        set_error(ERROR_PWM_CONFIG);
+        return;
+    }
+    auto* dma = channel ? DMA1_Stream4 : DMA1_Stream2;
+    dma->CR = 0;
+    while (dma->CR & DMA_SxCR_EN) {}
+    // The timer timestamps the edge; its DMA request snapshots the AB counter.
+    dma->PAR = reinterpret_cast<uint32_t>(&timer_->Instance->CNT);
+    dma->M0AR = reinterpret_cast<uint32_t>(&pwm_counts[channel]);
+    dma->NDTR = 1;
+    dma->FCR = DMA_SxFCR_FEIE;
+    dma->CR = DMA_CHANNEL_6 | DMA_PRIORITY_VERY_HIGH | DMA_PDATAALIGN_WORD |
+              DMA_MDATAALIGN_WORD | DMA_SxCR_CIRC | DMA_SxCR_TCIE | DMA_SxCR_TEIE | DMA_SxCR_DMEIE;
+    if (channel) DMA1->HIFCR = 0x3d; else DMA1->LIFCR = 0x3d << 16;
+    TIM5->SR = ~((TIM_SR_CC1IF | TIM_SR_CC1OF) << channel);
+    pwm_capture_channel_ = channel;
+    pwm_owners[channel] = this;
+    pwm_capture_active_ = true;
+    auto irq = channel ? DMA1_Stream4_IRQn : DMA1_Stream2_IRQn;
+    HAL_NVIC_SetPriority(irq, 1, 0);
+    HAL_NVIC_ClearPendingIRQ(irq);
+    HAL_NVIC_EnableIRQ(irq);
+    dma->CR |= DMA_SxCR_EN;
+    TIM5->DIER |= TIM_DIER_CC1DE << channel;
+    TIM5->CCER |= TIM_CCER_CC1E << (4 * channel);
+    TIM5->CR1 |= TIM_CR1_CEN;
+}
+
+void Encoder::pwm_stop() {
+    if (pwm_capture_channel_ < 0) return;
+    unsigned channel = pwm_capture_channel_;
+    TIM5->CCER &= ~(TIM_CCER_CC1E << (4 * channel));
+    TIM5->DIER &= ~(TIM_DIER_CC1DE << channel);
+    auto* dma = channel ? DMA1_Stream4 : DMA1_Stream2;
+    dma->CR &= ~DMA_SxCR_EN;
+    while (dma->CR & DMA_SxCR_EN) {}
+    if (channel) DMA1->HIFCR = 0x3d; else DMA1->LIFCR = 0x3d << 16;
+    pwm_capture_active_ = false;
+}
+
+void Encoder::pwm_edge() {
+    unsigned channel = pwm_capture_channel_;
+    uint32_t flags = channel ? DMA1->HISR : (DMA1->LISR >> 16);
+    if (channel) DMA1->HIFCR = 0x3d; else DMA1->LIFCR = 0x3d << 16;
+    if (!pwm_capture_active_ || mode_changed_ || config_.mode != mode_) return;
+    if (flags & 0x0d) { // DMA FIFO/direct-mode/transfer error: no usable count pairing.
+        pwm_stop();
+        set_error(ERROR_PWM_CONFIG);
+        return;
+    }
+    if (!(flags & 0x20)) return;
+    uint32_t before = TIM5->SR;
+    uint32_t timestamp = channel ? TIM5->CCR2 : TIM5->CCR1; // clears CCxIF
+    uint16_t count = pwm_counts[channel];
+    bool high = pwm_gpio_.read();
+    // Allow the unfiltered timer input synchronizer to settle after the GPIO read.
+    (void)TIM5->CNT;
+    uint32_t after = TIM5->SR;
+    if (pwm_discard_pending_ || !(before & (TIM_SR_CC1IF << channel)) ||
+            ((before | after) & (TIM_SR_CC1OF << channel)) ||
+            (after & (TIM_SR_CC1IF << channel))) {
+        TIM5->SR = ~(TIM_SR_CC1OF << channel);
+        pwm_discard_pending_ = false;
+        pwm_capture_.invalidate();
+        return;
+    }
+    pwm_capture_.edge(high, timestamp, count);
+}
+
+std::tuple<uint32_t, float, int32_t, bool> Encoder::get_pwm_sample() {
+    pwm_phase::Frame frame;
+    int32_t count;
+    CRITICAL_SECTION() {
+        frame = pwm_capture_.snapshot();
+        count = shadow_count_ + static_cast<int16_t>(frame.count - static_cast<uint16_t>(shadow_count_));
+    }
+    bool valid = !mode_changed_ && config_.mode == mode_ && mode_ == MODE_ABZP && pwm_capture_active_ && pwm_have_valid_frame_ &&
+            pwm_phase::valid_frame(frame, TIM_APB1_CLOCK_HZ) &&
+            pwm_phase::fresh(TIM5->CNT, frame.timestamp, TIM_APB1_CLOCK_HZ / 50);
+    float duty = valid ? static_cast<float>(frame.high) / static_cast<float>(frame.period) : 0.0f;
+    return {frame.sequence, duty, count, valid};
+}
+
+bool Encoder::update_pwm_phase() {
+    if (mode_ != MODE_ABZP) {
+        return true;
+    }
+    if (!pwm_capture_active_) {
+        set_error(ERROR_PWM_CONFIG);
+        return false;
+    }
+    pwm_phase::Frame frame;
+    CRITICAL_SECTION() {
+        frame = pwm_capture_.snapshot();
+    }
+    uint32_t now = TIM5->CNT;
+    pwm_phase::Mapping mapping{config_.pwm_counts_per_period, config_.pwm_duty_min,
+                              config_.pwm_duty_max, config_.pwm_direction,
+                              config_.pwm_count_offset};
+    if (config_.pwm_phase_calibrated &&
+            !mapping.valid(config_.cpr, axis_->motor_.config_.pole_pairs)) {
+        is_ready_ = false;
+        set_error(ERROR_PWM_CONFIG);
+        return false;
+    }
+    if (frame.sequence != pwm_frame_count_) {
+        pwm_frame_count_ = frame.sequence;
+        bool valid = pwm_phase::valid_frame(frame, TIM_APB1_CLOCK_HZ) &&
+                pwm_phase::fresh(now, frame.timestamp, TIM_APB1_CLOCK_HZ / 50);
+        float phase_count = 0.0f;
+        if (valid) {
+            pwm_period_ = static_cast<float>(frame.period) / static_cast<float>(TIM_APB1_CLOCK_HZ);
+            pwm_duty_ = static_cast<float>(frame.high) / static_cast<float>(frame.period);
+            pwm_duty_min_seen_ = std::min(pwm_duty_min_seen_, pwm_duty_);
+            pwm_duty_max_seen_ = std::max(pwm_duty_max_seen_, pwm_duty_);
+            pwm_capture_count_ = shadow_count_ + static_cast<int16_t>(frame.count - static_cast<uint16_t>(shadow_count_));
+            valid = !config_.pwm_phase_calibrated || mapping.decode(pwm_duty_, &phase_count);
+        }
+        if (!valid) {
+            ++pwm_invalid_frames_;
+            pwm_startup_.reset();
+        } else {
+            pwm_have_valid_frame_ = true;
+            pwm_last_valid_timestamp_ = frame.timestamp;
+            if (config_.pwm_phase_calibrated && config_.pre_calibrated &&
+                    !pwm_phase_initialized_ && !axis_->motor_.is_armed_ && error_ == ERROR_NONE &&
+                    pwm_startup_.feed(phase_count, pwm_capture_count_, mapping.counts)) {
+                set_circular_count(pwm_startup_.circular_count(shadow_count_, config_.cpr), false);
+                pwm_phase_initialized_ = true;
+                is_ready_ = true;
+            }
+        }
+    }
+    pwm_valid_ = pwm_have_valid_frame_ &&
+            pwm_phase::fresh(now, pwm_last_valid_timestamp_, TIM_APB1_CLOCK_HZ / 50);
+    if (!pwm_valid_) {
+        // Do not make an old frame appear fresh when TIM5 wraps again.
+        pwm_have_valid_frame_ = false;
+    }
+    if (config_.pwm_phase_calibrated && !pwm_valid_) {
+        bool was_initialized = pwm_phase_initialized_;
+        pwm_phase_initialized_ = false;
+        pwm_startup_.reset();
+        is_ready_ = false;
+        if (was_initialized && axis_->motor_.is_armed_) {
+            set_error(ERROR_PWM_SIGNAL_LOST);
+            return false;
+        }
+    }
+    return true;
 }
 
 // Note that this may return counts +1 or -1 without any wrapping
@@ -867,7 +1302,22 @@ int32_t Encoder::hall_model(float internal_pos) {
 }
 
 bool Encoder::update() {
-#if HALL_AB_M0_TEST
+    if (!config_matches_mode() || config_.cpr <= 0) {
+        is_ready_ = false;
+        pos_estimate_.reset();
+        vel_estimate_.reset();
+        phase_.reset();
+        phase_vel_.reset();
+        return false;
+    }
+    apply_index_event();
+    if (mode_ == MODE_ABZP && config_.pwm_phase_calibrated &&
+            !pwm_phase::Mapping{config_.pwm_counts_per_period, config_.pwm_duty_min,
+                config_.pwm_duty_max, config_.pwm_direction, config_.pwm_count_offset}.valid(
+                    config_.cpr, axis_->motor_.config_.pole_pairs)) {
+        set_error(ERROR_PWM_CONFIG);
+        return false;
+    }
     int16_t count_sample = tim_cnt_sample_;
     bool hall_ab_config_valid = true;
     if (mode_ == MODE_HALL_AB) {
@@ -885,23 +1335,21 @@ bool Encoder::update() {
         }
         if (hall_ab_tracker_.failed && !axis_->motor_.is_armed_) {
             if (error_ == ERROR_NONE) {
-                hall_ab_tracker_ = {}; // explicit clear_errors permits a fresh reference
+                hall_ab_tracker_.reset(); // explicit clear_errors permits a fresh reference
                 hall_ab_offset_valid_ = false;
             }
         }
     }
-#endif
     // update internal encoder state.
     int32_t delta_enc = 0;
     int32_t pos_abs_latched = pos_abs_; //LATCH
 
     switch (mode_) {
-#if HALL_AB_M0_TEST
         case MODE_HALL_AB: {
             delta_enc = hall_ab::delta16(static_cast<uint16_t>(count_sample),
                                         static_cast<uint16_t>(shadow_count_));
         } break;
-#endif
+        case MODE_ABZP:
         case MODE_INCREMENTAL: {
             //TODO: use count_in_cpr_ instead as shadow_count_ can overflow
             //or use 64 bit
@@ -1008,11 +1456,11 @@ bool Encoder::update() {
     }
 
     shadow_count_ += delta_enc;
-#if HALL_AB_M0_TEST
     if (mode_ == MODE_HALL_AB && !hall_ab_config_valid) return false;
-#endif
     count_in_cpr_ += delta_enc;
     count_in_cpr_ = mod(count_in_cpr_, config_.cpr);
+
+    if (mode_ == MODE_ABZP && !update_pwm_phase()) return false;
 
     if(mode_ & MODE_FLAG_ABS)
         count_in_cpr_ = pos_abs_latched;
@@ -1084,7 +1532,6 @@ bool Encoder::update() {
     float elec_rad_per_enc = axis_->motor_.config_.pole_pairs * 2 * M_PI * (1.0f / (float)(config_.cpr));
     float ph = elec_rad_per_enc * (interpolated_enc - config_.phase_offset_float);
     
-#if HALL_AB_M0_TEST
     if (mode_ == MODE_HALL_AB) {
         // Keep consuming hardware counts/PLL updates while faulted. Otherwise
         // coasting for >32768 counts would alias at the next clear_errors().
@@ -1142,10 +1589,9 @@ bool Encoder::update() {
             // pre_calibrated may be disabled while the shaft is moved by hand.
             // Re-enabling it must bootstrap at the current Hall sector, never
             // resume an old phase that stopped integrating AB displacement.
-            hall_ab_tracker_ = {};
+            hall_ab_tracker_.reset();
         }
     }
-#endif
     if (is_ready_) {
         phase_ = wrap_pm_pi(ph) * config_.direction;
         phase_vel_ = (2*M_PI) * *vel_estimate_.present() * axis_->motor_.config_.pole_pairs * config_.direction;

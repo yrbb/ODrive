@@ -17,6 +17,7 @@ public:
         void* on_complete_ctx;
         bool is_in_use = false;
         struct SpiTask* next;
+        uint32_t cs_delay_us = 0; // CS setup/hold time required by SSI devices.
     };
 
     Stm32SpiArbiter(SPI_HandleTypeDef* hspi): hspi_(hspi) {}
@@ -56,7 +57,8 @@ public:
      *        The struct pointed to by this argument must remain valid and
      *        unmodified until the completion callback is invoked.
      */
-    void transfer_async(SpiTask* task);
+    void transfer_async(SpiTask* task, bool defer = false);
+    void service();
 
     /**
      * @brief Executes a blocking transfer.
@@ -82,13 +84,17 @@ public:
      * @brief Completion method to be called from HAL_SPI_TxCpltCallback,
      * HAL_SPI_RxCpltCallback and HAL_SPI_TxRxCpltCallback.
      */
-    void on_complete();
+    void on_complete(bool success = true);
 
 private:
     bool start();
     
     SPI_HandleTypeDef* hspi_;
     SpiTask* task_list_ = nullptr;
+    bool servicing_ = false;
+    bool active_ = false;
+    bool completed_ = false;
+    bool success_ = false;
 };
 
 #endif // __STM32_SPI_ARBITER_HPP

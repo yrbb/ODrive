@@ -1,4 +1,4 @@
-"""Check that the optional interface extends, and never alters, the stable API."""
+"""Check that the Hall+AB interface extends, and never alters, the stable API."""
 import unittest
 import sys
 from pathlib import Path

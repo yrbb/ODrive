@@ -32,13 +32,14 @@ bool Stm32SpiArbiter::start() {
     }
 
     SpiTask& task = *task_list_;
-    if (!equals(task.config, hspi_->Init)) {
-        HAL_SPI_DeInit(hspi_);
+    if (hspi_->State == HAL_SPI_STATE_RESET || !equals(task.config, hspi_->Init)) {
+        if (HAL_SPI_DeInit(hspi_) != HAL_OK) return false;
         hspi_->Init = task.config;
-        HAL_SPI_Init(hspi_);
+        if (HAL_SPI_Init(hspi_) != HAL_OK) return false;
         __HAL_SPI_ENABLE(hspi_);
     }
     task.ncs_gpio.write(false);
+    if (task.cs_delay_us) delay_us(task.cs_delay_us);
     
     HAL_StatusTypeDef status = HAL_ERROR;
 
@@ -60,24 +61,45 @@ bool Stm32SpiArbiter::start() {
     return status == HAL_OK;
 }
 
-void Stm32SpiArbiter::transfer_async(SpiTask* task) {
+void Stm32SpiArbiter::transfer_async(SpiTask* task, bool defer) {
     task->next = nullptr;
-    
-    // Append new task to task list.
-    // We could try to do this lock free but we could also use our time for useful things.
-    SpiTask** ptr = &task_list_;
     CRITICAL_SECTION() {
-        while (*ptr)
-            ptr = &(*ptr)->next;
+        SpiTask** ptr = &task_list_;
+        while (*ptr) ptr = &(*ptr)->next;
         *ptr = task;
     }
+    if (!defer) service();
+}
 
-    // If the list was empty before, kick off the SPI arbiter now
-    if (ptr == &task_list_) {
-        if (!start()) {
-            if (task->on_complete) {
-                (*task->on_complete)(task->on_complete_ctx, false);
+void Stm32SpiArbiter::service() {
+    CRITICAL_SECTION() {
+        if (servicing_) return;
+        servicing_ = true;
+    }
+    for (;;) {
+        SpiTask* completed = nullptr;
+        bool success = false;
+        CRITICAL_SECTION() {
+            if (completed_) {
+                completed = task_list_;
+                task_list_ = completed->next;
+                success = success_;
+                completed_ = active_ = false;
+            } else if (active_ || !task_list_) {
+                servicing_ = false;
+                return;
+            } else {
+                // Publish before HAL can enable DMA and invoke an interrupt.
+                active_ = true;
             }
+        }
+        if (completed) {
+            if (completed->cs_delay_us) delay_us(completed->cs_delay_us);
+            completed->ncs_gpio.write(true);
+            if (completed->on_complete)
+                completed->on_complete(completed->on_complete_ctx, success);
+        } else if (!start()) {
+            on_complete(false);
         }
     }
 }
@@ -107,23 +129,11 @@ bool Stm32SpiArbiter::transfer(SPI_InitTypeDef config, Stm32Gpio ncs_gpio, const
     return result;
 }
 
-void Stm32SpiArbiter::on_complete() {
-    if (!task_list_) {
-        return; // this should not happen
-    }
-
-    // Wrap up transfer
-    task_list_->ncs_gpio.write(true);
-    if (task_list_->on_complete) {
-        (*task_list_->on_complete)(task_list_->on_complete_ctx, true);
-    }
-
-    // Start next task if any
-    SpiTask* next = nullptr;
+void Stm32SpiArbiter::on_complete(bool success) {
     CRITICAL_SECTION() {
-        next = task_list_ = task_list_->next;
+        if (!active_ || completed_) return;
+        success_ = success;
+        completed_ = true;
     }
-    if (next) {
-        start();
-    }
+    service();
 }

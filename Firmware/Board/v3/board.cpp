@@ -38,14 +38,22 @@ UART_HandleTypeDef* uart_c = nullptr;
 
 Drv8301 m0_gate_driver{
     &spi3_arbiter,
+#if BOARD_V11
+    {}, // EG3113 has no SPI; the legacy CS pin is a dedicated Hall input.
+#else
     {M0_nCS_GPIO_Port, M0_nCS_Pin}, // nCS
+#endif
     {}, // EN pin (shared between both motors, therefore we actuate it outside of the drv8301 driver)
     {nFAULT_GPIO_Port, nFAULT_Pin} // nFAULT pin (shared between both motors)
 };
 
 Drv8301 m1_gate_driver{
     &spi3_arbiter,
+#if BOARD_V11
+    {}, // EG3113 has no SPI; the legacy CS pin is a dedicated Hall input.
+#else
     {M1_nCS_GPIO_Port, M1_nCS_Pin}, // nCS
+#endif
     {}, // EN pin (shared between both motors, therefore we actuate it outside of the drv8301 driver)
     {nFAULT_GPIO_Port, nFAULT_Pin} // nFAULT pin (shared between both motors)
 };
@@ -95,27 +103,31 @@ Motor motors[AXIS_COUNT] = {
 
 Encoder encoders[AXIS_COUNT] = {
     {
-#if HALL_AB_M0_TEST
-        &htim4, // M1 ENC_A=PB6 / ENC_B=PB7; exclusively owned by M0
-#else
-        &htim3, // timer
-#endif
+        &htim3, // M0 AB: PB4/PB5
         {M0_ENC_Z_GPIO_Port, M0_ENC_Z_Pin}, // index_gpio
+#if BOARD_V11
+        {M0_HALL_A_GPIO_Port, M0_HALL_A_Pin}, // hallA_gpio
+        {M0_HALL_B_GPIO_Port, M0_HALL_B_Pin}, // hallB_gpio
+        {M0_HALL_C_GPIO_Port, M0_HALL_C_Pin}, // hallC_gpio
+#else
         {M0_ENC_A_GPIO_Port, M0_ENC_A_Pin}, // hallA_gpio
         {M0_ENC_B_GPIO_Port, M0_ENC_B_Pin}, // hallB_gpio
         {M0_ENC_Z_GPIO_Port, M0_ENC_Z_Pin}, // hallC_gpio
+#endif
         &spi3_arbiter // spi_arbiter
     },
     {
-#if HALL_AB_M0_TEST
-        &htim3, // unused backend: axis1 must never start/reset M0's TIM4
-#else
-        &htim4, // timer
-#endif
+        &htim4, // M1 AB: PB6/PB7
         {M1_ENC_Z_GPIO_Port, M1_ENC_Z_Pin}, // index_gpio
+#if BOARD_V11
+        {M1_HALL_A_GPIO_Port, M1_HALL_A_Pin}, // hallA_gpio
+        {M1_HALL_B_GPIO_Port, M1_HALL_B_Pin}, // hallB_gpio
+        {M1_HALL_C_GPIO_Port, M1_HALL_C_Pin}, // hallC_gpio
+#else
         {M1_ENC_A_GPIO_Port, M1_ENC_A_Pin}, // hallA_gpio
         {M1_ENC_B_GPIO_Port, M1_ENC_B_Pin}, // hallB_gpio
         {M1_ENC_Z_GPIO_Port, M1_ENC_Z_Pin}, // hallC_gpio
+#endif
         &spi3_arbiter // spi_arbiter
     }
 };
@@ -214,9 +226,15 @@ Stm32Gpio gpios[GPIO_COUNT] = {
 
     {GPIOA, GPIO_PIN_0}, // GPIO1
     {GPIOA, GPIO_PIN_1}, // GPIO2
+#if BOARD_V11
+    {nullptr, 0}, // GPIO3 reserved for M1 Hall C
+    {nullptr, 0}, // GPIO4 reserved for M0 Hall C
+    {nullptr, 0}, // GPIO5 reserved for M0 Hall A
+#else
     {GPIOA, GPIO_PIN_2}, // GPIO3
     {GPIOA, GPIO_PIN_3}, // GPIO4
     {GPIOC, GPIO_PIN_4}, // GPIO5
+#endif
     {GPIOB, GPIO_PIN_2}, // GPIO6
     {GPIOA, GPIO_PIN_15}, // GPIO7
     {GPIOB, GPIO_PIN_3}, // GPIO8
@@ -300,6 +318,9 @@ void system_init() {
 }
 
 bool board_init() {
+    // TaskTimer durations use CPU cycles in every encoder mode. Do not reset ABZP's clock.
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
     // Initialize all configured peripherals
     MX_GPIO_Init();
     MX_DMA_Init();
@@ -309,9 +330,7 @@ bool board_init() {
     MX_TIM8_Init();
     MX_TIM3_Init();
     MX_TIM4_Init();
-#if !HALL_AB_M0_TEST
     MX_SPI3_Init();
-#endif
     MX_ADC3_Init();
     MX_TIM2_Init();
     MX_TIM5_Init();
@@ -377,6 +396,7 @@ bool board_init() {
     __HAL_DBGMCU_FREEZE_TIM8();
     __HAL_DBGMCU_FREEZE_TIM13();
 
+#if !BOARD_V11
     Stm32Gpio drv_enable_gpio = {EN_GATE_GPIO_Port, EN_GATE_Pin};
 
     // Reset both DRV chips. The enable pin also controls the SPI interface, not
@@ -385,6 +405,7 @@ bool board_init() {
     delay_us(40); // mimumum pull-down time for full reset: 20us
     drv_enable_gpio.write(true);
     delay_us(20000); // mimumum pull-down time for full reset: 20us
+#endif
 
     return true;
 }
@@ -467,6 +488,10 @@ static bool fetch_and_reset_adcs(
 }
 
 extern "C" {
+
+void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi) {
+    if (hspi == &hspi3) spi3_arbiter.on_complete(false);
+}
 
 void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi) {
     HAL_SPI_TxRxCpltCallback(hspi);
@@ -559,6 +584,8 @@ void ControlLoop_IRQHandler(void) {
     motors[0].current_meas_cb(timestamp - TIM1_INIT_COUNT, current0);
     motors[1].current_meas_cb(timestamp, current1);
 
+    // Keep SPI reconfiguration out of the priority-0 sampling interrupt.
+    spi3_arbiter.service();
     odrv.control_loop_cb(timestamp);
 
     // By this time the ADCs for both M0 and M1 should have fired again. But

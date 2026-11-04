@@ -144,9 +144,6 @@ void start_adc_pwm() {
     }
 
     for (Motor& motor: motors) {
-#if HALL_AB_M0_TEST
-        if (&motor != &motors[0]) continue; // Keep M1 channels disabled.
-#endif
         // Init PWM
         int half_load = TIM_1_8_PERIOD_CLOCKS / 2;
         motor.timer_->Instance->CCR1 = half_load;

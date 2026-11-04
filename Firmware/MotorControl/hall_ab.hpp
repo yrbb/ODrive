@@ -107,6 +107,10 @@ struct Collector {
     std::array<EdgeMean, 6> edges{};
     int last_hall = -1;
     int hall_direction = 0;
+    int pending_edge = -1;
+    int pending_direction = 0;
+    float pending_angle = 0.0f;
+    float pending_anchor = 0.0f;
     bool failed = false;
     float previous_phase = 0.0f;
     float expected_counts = 0.0f;
@@ -127,11 +131,34 @@ struct Collector {
                 failed = true;
             } else if (step) {
                 int direction = step * electrical_direction;
-                if (hall_direction && direction != hall_direction) failed = true;
-                hall_direction = direction;
                 int edge = step > 0 ? hall : last_hall;
                 // The transition occurred between two synchronous samples.
-                edges[edge].add(wrap(previous_phase + 0.5f * wrap(phase - previous_phase)));
+                float angle = wrap(previous_phase + 0.5f * wrap(phase - previous_phase));
+                if (pending_edge < 0) {
+                    pending_edge = edge;
+                    pending_direction = direction;
+                    pending_angle = pending_anchor = angle;
+                } else if (edge == pending_edge) {
+                    // Threshold chatter or small cogging hunting stays on the
+                    // same boundary until the rotor advances to the next edge.
+                    if (std::abs(wrap(angle - pending_anchor)) > pi / 6.0f) {
+                        failed = true;
+                    } else {
+                        pending_direction = direction;
+                        pending_angle = angle;
+                    }
+                } else {
+                    if (direction != pending_direction ||
+                        (hall_direction && pending_direction != hall_direction)) {
+                        failed = true;
+                    } else {
+                        hall_direction = pending_direction;
+                        edges[pending_edge].add(pending_angle);
+                        pending_edge = edge;
+                        pending_direction = direction;
+                        pending_angle = pending_anchor = angle;
+                    }
+                }
             }
         }
         last_hall = hall;
@@ -145,10 +172,13 @@ struct Collector {
             std::abs(static_cast<float>(std::abs(actual_counts)) - expected_counts) >
                 cpr_tolerance * expected_counts) return false;
         for (int i = 0; i < 6; ++i) {
-            if (edges[i].count < static_cast<uint32_t>(min_samples) ||
-                edges[i].max_deviation > max_error) return false;
-            result[i] = edges[i].mean;
-            spread = std::max(spread, edges[i].max_deviation);
+            EdgeMean edge = edges[i];
+            if (i == pending_edge && pending_direction == hall_direction)
+                edge.add(pending_angle);
+            if (edge.count < static_cast<uint32_t>(min_samples) ||
+                edge.max_deviation > max_error) return false;
+            result[i] = edge.mean;
+            spread = std::max(spread, edge.max_deviation);
         }
         return true;
     }
@@ -163,6 +193,31 @@ public:
     float phase = 0.0f;
     float correction_velocity = 0.0f;
     float residual = 0.0f;
+
+    // Prepare immutable geometry in thread context, before publishing a new table.
+    bool prepare(const Calibration& cal) {
+        *this = {};
+        if (!cal.valid()) return false;
+        for (int i = 0; i < 6; ++i) {
+            centers_[i] = cal.center(i);
+            half_widths_[i] = 0.5f * cal.width(i);
+        }
+        prepared_ = true;
+        return true;
+    }
+
+    // Reacquiring the current Hall sector must not rebuild geometry in the ISR.
+    void reset() {
+        ready = locked = failed = false;
+        edges = 0;
+        phase = correction_velocity = residual = 0.0f;
+        last_hall_ = -1;
+        stable_samples_ = 0;
+        remaining_ = 0.0f;
+        window_valid_ = false;
+        window_steps_ = 0;
+        window_target_ = window_displacement_ = 0.0f;
+    }
 
     // AB displacement is in the motor's electrical frame. Position is never
     // reset when correcting the electrical reference.
@@ -183,11 +238,7 @@ public:
             if (hall != last_hall_) stable_samples_ = 0;
             last_hall_ = hall;
             if (++stable_samples_ < 3) return true;
-            if (!cal.valid()) return fail();
-            for (int i = 0; i < 6; ++i) {
-                centers_[i] = cal.center(i);
-                half_widths_[i] = 0.5f * cal.width(i);
-            }
+            if (!prepared_) return fail();
             phase = std::isfinite(seed_phase) ? wrap(seed_phase) : centers_[hall];
             ready = true;
             return true;
@@ -244,6 +295,7 @@ public:
     }
 
 private:
+    bool prepared_ = false;
     std::array<float, 6> centers_{};
     std::array<float, 6> half_widths_{};
     int last_hall_ = -1;

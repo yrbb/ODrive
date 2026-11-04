@@ -1,0 +1,252 @@
+[
+  {
+    "time": "2026-11-03T20:35:36.759638",
+    "event": "before",
+    "axes": [
+      {
+        "state": 1,
+        "armed": false,
+        "ready": true,
+        "hall_calibrated": true,
+        "hall_spread": 0.18650184571743011,
+        "encoder_max_cycles": 1865,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": true
+      },
+      {
+        "state": 1,
+        "armed": false,
+        "ready": true,
+        "hall_calibrated": true,
+        "hall_spread": 0.15838637948036194,
+        "encoder_max_cycles": 1910,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": true
+      }
+    ],
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "limits": [
+      200.0,
+      200.0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:35:36.801061",
+    "event": "calibration",
+    "axis": 0,
+    "message": "校准 1/4：电机 R/L",
+    "state": 4,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:35:41.113497",
+    "event": "calibration",
+    "axis": 0,
+    "message": "校准 2/4：Hall 极性",
+    "state": 12,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:35:44.445962",
+    "event": "calibration",
+    "axis": 0,
+    "message": "校准 3/4：AB offset",
+    "state": 1,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:36:09.480513",
+    "event": "calibration",
+    "axis": 0,
+    "message": "校准 3/4：AB offset",
+    "state": 7,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:36:25.463134",
+    "event": "calibration",
+    "axis": 0,
+    "message": "校准 4/4：Hall 边沿",
+    "state": 13,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:36:50.485540",
+    "event": "calibration",
+    "axis": 0,
+    "message": "校准 4/4：Hall 边沿",
+    "state": 13,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:37:12.600746",
+    "event": "calibration",
+    "axis": 0,
+    "message": "校准 4/4：Hall 边沿 失败：设备错误：odrv.axis0.encoder.error=0x400 (HALL_AB_CALIBRATION_FAILED)",
+    "state": 1,
+    "errors": [
+      0,
+      256,
+      0,
+      1024,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:37:12.673799",
+    "event": "outcome",
+    "axis": 0,
+    "outcome": "failed",
+    "message": "校准 4/4：Hall 边沿 失败：设备错误：odrv.axis0.encoder.error=0x400 (HALL_AB_CALIBRATION_FAILED)",
+    "axes": [
+      {
+        "state": 1,
+        "armed": false,
+        "ready": false,
+        "hall_calibrated": false,
+        "hall_spread": 0.18650184571743011,
+        "encoder_max_cycles": 2215,
+        "current_limit": 3.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": false
+      },
+      {
+        "state": 1,
+        "armed": false,
+        "ready": true,
+        "hall_calibrated": true,
+        "hall_spread": 0.15838637948036194,
+        "encoder_max_cycles": 1918,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": true
+      }
+    ],
+    "errors": [
+      0,
+      256,
+      0,
+      1024,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:37:12.796240",
+    "event": "final",
+    "axes": [
+      {
+        "state": 1,
+        "armed": false,
+        "ready": false,
+        "hall_calibrated": false,
+        "hall_spread": 0.18650184571743011,
+        "encoder_max_cycles": 2215,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": false
+      },
+      {
+        "state": 1,
+        "armed": false,
+        "ready": true,
+        "hall_calibrated": true,
+        "hall_spread": 0.15838637948036194,
+        "encoder_max_cycles": 1918,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": true
+      }
+    ],
+    "errors": [
+      0,
+      256,
+      0,
+      1024,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  }
+]

@@ -8,9 +8,8 @@ class Encoder;
 #include "utils.hpp"
 #include <autogen/interfaces.hpp>
 #include "component.hpp"
-#if HALL_AB_M0_TEST
 #include "hall_ab.hpp"
-#endif
+#include "pwm_phase.hpp"
 
 
 class Encoder : public ODriveIntf::EncoderIntf {
@@ -47,19 +46,34 @@ public:
         uint16_t sincos_gpio_pin_sin = 3;
         uint16_t sincos_gpio_pin_cos = 4;
 
-#if HALL_AB_M0_TEST
         hall_ab::Calibration hall_ab_calibration;
         float hall_ab_calib_max_error = 0.2f; // maximum repeatability error [rad electrical]
         float hall_ab_max_error = 0.9f; // runtime phase plausibility [rad electrical]
         float hall_ab_correction_rate = 1.0f; // bounded reference slew [rad/s electrical]
-#endif
 
+
+        bool pwm_phase_calibrated = false;
+        uint16_t pwm_gpio_pin = 1;
+        int32_t pwm_counts_per_period = 1024;
+        float pwm_duty_min = 0.02f;
+        float pwm_duty_max = 0.98f;
+        int32_t pwm_direction = -1;
+        float pwm_count_offset = 0.0f;
 
         // custom setters
         Encoder* parent = nullptr;
-        void set_use_index(bool value) { use_index = value; parent->set_idx_subscribe(); }
+        void set_mode(Mode value);
+        bool prepare_pwm_config_change();
+        void set_pwm_phase_calibrated(bool value);
+        void set_pwm_gpio_pin(uint16_t value);
+        void set_pwm_counts_per_period(int32_t value);
+        void set_pwm_duty_min(float value);
+        void set_pwm_duty_max(float value);
+        void set_pwm_direction(int32_t value);
+        void set_pwm_count_offset(float value);
+        void set_use_index(bool value);
         void set_find_idx_on_lockin_only(bool value) { find_idx_on_lockin_only = value; parent->set_idx_subscribe(); }
-        void set_abs_spi_cs_gpio_pin(uint16_t value) { abs_spi_cs_gpio_pin = value; parent->abs_spi_cs_pin_init(); }
+        void set_abs_spi_cs_gpio_pin(uint16_t value);
         void set_pre_calibrated(bool value) { pre_calibrated = value; parent->check_pre_calibrated(); }
         void set_bandwidth(float value) { bandwidth = value; parent->update_pll_gains(); }
     };
@@ -70,15 +84,20 @@ public:
     
     bool apply_config(ODriveIntf::MotorIntf::MotorType motor_type);
     void setup();
+    bool config_matches_mode();
+    bool validate_config();
+    bool validate_pwm_config();
     void set_error(Error error);
     bool do_checks();
 
     void enc_index_cb();
+    void apply_index_event();
     void set_idx_subscribe(bool override_enable = false);
     void update_pll_gains();
     void check_pre_calibrated();
 
     void set_linear_count(int32_t count);
+    void reset_count_state(int32_t count); // caller masks interrupts
     void set_circular_count(int32_t count, bool update_offset);
     bool calib_enc_offset(float voltage_magnitude);
 
@@ -86,17 +105,25 @@ public:
     bool run_direction_find();
     bool run_hall_polarity_calibration();
     bool run_hall_phase_calibration();
-#if HALL_AB_M0_TEST
     bool uses_m1_encoder_port() const;
+#if BOARD_V11
+    static constexpr bool uses_dedicated_hall = true;
+#else
+    static constexpr bool uses_dedicated_hall = false;
+#endif
     bool run_hall_ab_calibration();
     float get_hall_ab_edge(uint8_t edge, bool reverse);
-#endif
     bool run_offset_calibration();
     void sample_now();
     bool read_sampled_gpio(Stm32Gpio gpio);
     void decode_hall_samples();
     int32_t hall_model(float internal_pos);
     bool update();
+    void pwm_setup();
+    void pwm_edge();
+    void pwm_stop();
+    bool update_pwm_phase();
+    std::tuple<uint32_t, float, int32_t, bool> get_pwm_sample() override;
 
     TIM_HandleTypeDef* timer_;
     Stm32Gpio index_gpio_;
@@ -110,6 +137,8 @@ public:
 
     Error error_ = ERROR_NONE;
     bool index_found_ = false;
+    bool index_pending_ = false;
+    uint16_t index_count_ = 0;
     bool is_ready_ = false;
     int32_t shadow_count_ = 0;
     int32_t count_in_cpr_ = 0;
@@ -125,6 +154,24 @@ public:
     float calib_scan_response_ = 0.0f; // debug report from offset calib
     int32_t pos_abs_ = 0;
     float spi_error_rate_ = 0.0f;
+
+    bool pwm_valid_ = false;
+    bool pwm_phase_initialized_ = false;
+    float pwm_period_ = 0.0f;
+    float pwm_duty_ = 0.0f;
+    float pwm_duty_min_seen_ = 1.0f;
+    float pwm_duty_max_seen_ = 0.0f;
+    int32_t pwm_capture_count_ = 0;
+    uint32_t pwm_frame_count_ = 0;
+    uint32_t pwm_invalid_frames_ = 0;
+    Stm32Gpio pwm_gpio_;
+    pwm_phase::Capture pwm_capture_;
+    pwm_phase::Startup pwm_startup_;
+    uint32_t pwm_last_valid_timestamp_ = 0;
+    bool pwm_have_valid_frame_ = false;
+    int8_t pwm_capture_channel_ = -1;
+    bool pwm_discard_pending_ = false;
+    bool pwm_capture_active_ = false;
 
     OutputPort<float> pos_estimate_ = 0.0f; // [turn]
     OutputPort<float> vel_estimate_ = 0.0f; // [turn/s]
@@ -145,14 +192,12 @@ public:
     std::array<int, 8> states_seen_count_; // for hall polarity calibration
     std::array<int, 6> hall_phase_calib_seen_count_;
 
-#if HALL_AB_M0_TEST
     hall_ab::Tracker hall_ab_tracker_;
     hall_ab::Collector hall_ab_collector_;
     bool hall_ab_offset_valid_ = false; // only valid in this power/counting session
     bool hall_ab_calibrating_ = false;
     bool hall_ab_collecting_ = false;
     int hall_ab_calibration_direction_ = 1;
-#endif
 
     float sincos_sample_s_ = 0.0f;
     float sincos_sample_c_ = 0.0f;
@@ -162,6 +207,7 @@ public:
     void abs_spi_cs_pin_init();
     bool abs_spi_pos_updated_ = false;
     Mode mode_ = MODE_INCREMENTAL;
+    bool mode_changed_ = false; // A mode/CS change takes effect only after reboot.
     Stm32Gpio abs_spi_cs_gpio_;
     uint32_t abs_spi_cr1;
     uint32_t abs_spi_cr2;

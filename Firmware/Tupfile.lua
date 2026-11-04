@@ -321,6 +321,7 @@ boards = {
     ["v3.5-48V"] = {include={board_v3}, cflags={"-DHW_VERSION_MINOR=5 -DHW_VERSION_VOLTAGE=48"}},
     ["v3.6-24V"] = {include={board_v3}, cflags={"-DHW_VERSION_MINOR=6 -DHW_VERSION_VOLTAGE=24"}},
     ["v3.6-56V"] = {include={board_v3}, cflags={"-DHW_VERSION_MINOR=6 -DHW_VERSION_VOLTAGE=56"}},
+    ["v3.6-56V-v1.1"] = {include={board_v3}, cflags={"-DHW_VERSION_MINOR=6 -DHW_VERSION_VOLTAGE=56 -DBOARD_V11=1"}},
     ["v4.0-56V"] = {include={board_v4}, cflags={"-DHW_VERSION_MINOR=0 -DHW_VERSION_VOLTAGE=56"}},
     ["v4.1-58V"] = {include={board_v4}, cflags={"-DHW_VERSION_MINOR=1 -DHW_VERSION_VOLTAGE=58"}},
 }
@@ -369,16 +370,6 @@ elseif boards[boardversion] == nil then
     error("unknown board version "..boardversion)
 end
 board = boards[boardversion]
-
-hall_ab_m0_test = tup.getconfig("HALL_AB_M0_TEST") == "true"
-if hall_ab_m0_test then
-    if boardversion ~= "v3.6-56V" then
-        error("Hall+AB bench wiring requires the custom v3.6-56V EG3113 board")
-    end
-    CFLAGS += '-DHALL_AB_M0_TEST=1'
-else
-    CFLAGS += '-DHALL_AB_M0_TEST=0'
-end
 
 -- --not 
 -- TODO: remove this setting
@@ -429,15 +420,12 @@ print('Using python command "'..python_command..'"')
 -- }
 
 -- Autogen files from YAML interface definitions
-interface_definition = 'odrive-interface.yaml'
-if hall_ab_m0_test then
-    interface_definition = 'autogen/hall_ab-interface.yaml'
-    tup.frule{
-        inputs={'odrive-interface.yaml', 'hall_ab_interface.yaml', extra_inputs='hall_ab_interface.py'},
-        command=python_command..' hall_ab_interface.py %f --output %o',
-        outputs=interface_definition
-    }
-end
+interface_definition = 'autogen/hall_ab-interface.yaml'
+tup.frule{
+    inputs={'odrive-interface.yaml', 'hall_ab_interface.yaml', extra_inputs='hall_ab_interface.py'},
+    command=python_command..' hall_ab_interface.py %f --output %o',
+    outputs=interface_definition
+}
 root_interface = board.include[1].root_interface
 tup.frule{inputs={'fibre-cpp/interfaces_template.j2', extra_inputs=interface_definition}, command=python_command..' interface_generator_stub.py --definitions '..interface_definition..' --template %f --output %o', outputs='autogen/interfaces.hpp'}
 tup.frule{inputs={'fibre-cpp/function_stubs_template.j2', extra_inputs=interface_definition}, command=python_command..' interface_generator_stub.py --definitions '..interface_definition..' --template %f --output %o', outputs='autogen/function_stubs.hpp'}

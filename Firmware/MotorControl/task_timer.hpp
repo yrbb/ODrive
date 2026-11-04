@@ -26,9 +26,10 @@ struct TaskTimer {
         return sample_TIM13();
     }
 
-    void stop(uint32_t start_time) {
+    void stop(uint32_t start_time, uint32_t start_cycles) {
+        // CYCCNT is continuous across control frames; unsigned subtraction handles its wrap.
+        uint32_t length = DWT->CYCCNT - start_cycles;
         uint32_t end_time = sample_TIM13();
-        uint32_t length = end_time - start_time;
 
         if (enabled) {
 #ifdef MEASURE_START_TIME
@@ -52,11 +53,12 @@ struct TaskTimerContext {
     TaskTimerContext(const TaskTimerContext&&) = delete;
     void operator=(const TaskTimerContext&) = delete;
     void operator=(const TaskTimerContext&&) = delete;
-    TaskTimerContext(TaskTimer& timer) : timer_(timer), start_time(timer.start()) {}
-    ~TaskTimerContext() { timer_.stop(start_time); }
+    TaskTimerContext(TaskTimer& timer) : timer_(timer), start_time(timer.start()), start_cycles(DWT->CYCCNT) {}
+    ~TaskTimerContext() { timer_.stop(start_time, start_cycles); }
     
     TaskTimer& timer_;
     uint32_t start_time;
+    uint32_t start_cycles;
     bool exit_ = false;
 };
 

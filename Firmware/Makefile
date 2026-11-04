@@ -9,11 +9,7 @@ PROGRAMMER_CMD=$(if $(value PROGRAMMER),-c 'hla_serial $(PROGRAMMER)',)
 
 include tup.config # source build configuration to get CONFIG_BOARD_VERSION
 
-ifeq ($(CONFIG_HALL_AB_M0_TEST),true)
-  INTERFACE_DEFINITION := autogen/hall_ab-interface.yaml
-else
-  INTERFACE_DEFINITION := odrive-interface.yaml
-endif
+INTERFACE_DEFINITION := autogen/hall_ab-interface.yaml
 
 ifeq ($(shell python -c "import sys; print(sys.version_info.major)"), 3)
 	PY_CMD := python -B

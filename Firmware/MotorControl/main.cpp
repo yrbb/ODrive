@@ -128,6 +128,12 @@ static void config_clear_all() {
     odrv.can_.config_ = {};
     for (size_t i = 0; i < AXIS_COUNT; ++i) {
         encoders[i].config_ = {};
+#if BOARD_V11
+        encoders[i].config_.abs_spi_cs_gpio_pin = 7 + i;
+        encoders[i].config_.pwm_gpio_pin = 1 + i;
+        encoders[i].config_.sincos_gpio_pin_sin = 1;
+        encoders[i].config_.sincos_gpio_pin_cos = 2;
+#endif
         axes[i].sensorless_estimator_.config_ = {};
         axes[i].controller_.config_ = {};
         axes[i].controller_.config_.load_encoder_axis = i;
@@ -224,7 +230,7 @@ bool ODrive::any_error() {
 }
 
 uint64_t ODrive::get_drv_fault() {
-#if HALL_AB_M0_TEST
+#if BOARD_V11
     return UINT64_MAX; // Unsupported: EG3113 has no SPI fault registers.
 #elif AXIS_COUNT == 1
     return motors[0].gate_driver_.get_error();
@@ -438,6 +444,12 @@ void ODrive::control_loop_cb(uint32_t timestamp) {
     // axis so we process both encoders before we continue.
 
     for (auto& axis: axes) {
+        // Ports are already invalidated above; pending reboot is not an idle control fault.
+        auto load_axis = axis.controller_.config_.load_encoder_axis;
+        if (axis.current_state_ == Axis::AXIS_STATE_IDLE && !axis.motor_.is_armed_ &&
+                (!axis.encoder_.config_matches_mode() ||
+                 (load_axis < AXIS_COUNT && !axes[load_axis].encoder_.config_matches_mode()))) continue;
+
         MEASURE_TIME(axis.task_times_.sensorless_estimator_update)
             axis.sensorless_estimator_.update();
 
@@ -464,7 +476,23 @@ void ODrive::control_loop_cb(uint32_t timestamp) {
         }
     }
 
-    get_gpio(odrv.config_.error_gpio_pin).write(odrv.any_error());
+    update_error_gpio();
+}
+
+void ODrive::update_error_gpio() {
+    auto pin = config_.error_gpio_pin;
+    if (!pin || pin >= GPIO_COUNT || !get_gpio(pin)) return;
+    auto gpio = get_gpio(pin);
+    for (const auto& axis : axes) {
+        const auto& encoder = axis.encoder_;
+        for (auto owned : {encoder.abs_spi_cs_gpio_, encoder.pwm_gpio_}) {
+            if (owned.port_ == gpio.port_ && owned.pin_mask_ == gpio.pin_mask_) {
+                misconfigured_ = true;
+                return; // Runtime config writes must not commandeer an active encoder pin.
+            }
+        }
+    }
+    if (config_.gpio_modes[pin] == GPIO_MODE_STATUS) gpio.write(any_error());
 }
 
 
@@ -533,13 +561,6 @@ static void rtos_main(void*) {
     // Start pwm-in compare modules
     // must happen after communication is initialized
     pwm0_input.init();
-
-    // Set up the CS pins for absolute encoders (TODO: move to GPIO init switch statement)
-    for(auto& axis : axes){
-        if(axis.encoder_.config_.mode & Encoder::MODE_FLAG_ABS){
-            axis.encoder_.abs_spi_cs_pin_init();
-        }
-    }
 
     // Try to initialized gate drivers for fault-free startup.
     // If this does not succeed, a fault will be raised and the idle loop will
@@ -677,26 +698,36 @@ extern "C" int main(void) {
         config_apply_all();
     }
 
+    // ABZP owns UART4's PA0/PA1 inputs and DMA streams until reboot.
+    for (const auto& axis : axes) {
+        if (axis.encoder_.config_.mode != Encoder::MODE_ABZP) continue;
+        odrv.config_.enable_uart_a = false;
+        for (unsigned pin : {1u, 2u}) {
+            if (odrv.config_.gpio_modes[pin] == ODrive::GPIO_MODE_UART_A)
+                odrv.config_.gpio_modes[pin] = ODrive::GPIO_MODE_DIGITAL_PULL_DOWN;
+        }
+    }
+
     odrv.misconfigured_ = odrv.misconfigured_
             || (odrv.config_.enable_uart_a && !uart_a)
             || (odrv.config_.enable_uart_b && !uart_b)
             || (odrv.config_.enable_uart_c && !uart_c);
 
-#if HALL_AB_M0_TEST
-    // Fixed bench wiring, including overrides for the previous TIM2 profile.
-    // ENC1 selects PB6/PB7 AF2; the M0 encoder object owns that TIM4 counter.
+#if BOARD_V11
+    // v1.1 fixed wiring: each axis owns its ABZ connector and dedicated Hall.
+    // UART B uses Hall C pins; I2C uses Hall address straps and M1 AB pins.
+    odrv.config_.enable_uart_b = false;
+    odrv.config_.enable_i2c_a = false;
     odrv.config_.gpio_modes[7] = ODrive::GPIO_MODE_DIGITAL;
     odrv.config_.gpio_modes[8] = ODrive::GPIO_MODE_DIGITAL;
-    odrv.config_.gpio_modes[9] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
-    odrv.config_.gpio_modes[10] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
-    odrv.config_.gpio_modes[11] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
+    odrv.config_.gpio_modes[9] = ODrive::GPIO_MODE_ENC0;
+    odrv.config_.gpio_modes[10] = ODrive::GPIO_MODE_ENC0;
+    odrv.config_.gpio_modes[11] = ODrive::GPIO_MODE_DIGITAL_PULL_DOWN;
     odrv.config_.gpio_modes[12] = ODrive::GPIO_MODE_ENC1;
     odrv.config_.gpio_modes[13] = ODrive::GPIO_MODE_ENC1;
-    odrv.config_.gpio_modes[14] = ODrive::GPIO_MODE_DIGITAL_PULL_UP;
-    axes[1].encoder_.config_.use_index = false;
+    odrv.config_.gpio_modes[14] = ODrive::GPIO_MODE_DIGITAL_PULL_DOWN;
     axes[0].config_.enable_step_dir = false;
     axes[1].config_.enable_step_dir = false;
-    axes[0].controller_.config_.load_encoder_axis = 0;
     // Boot must remain motionless even if old bench settings were saved.
     for (Axis& axis : axes) {
         axis.config_.startup_motor_calibration = false;
@@ -715,6 +746,10 @@ extern "C" int main(void) {
 
     // Init GPIOs according to their configured mode
     for (size_t i = 0; i < GPIO_COUNT; ++i) {
+        // Shared CS/P pins stay inputs until the selected encoder configures them.
+#if BOARD_V11
+        if (i == 7 || i == 8) continue;
+#endif
         // Skip unavailable GPIOs
         if (!get_gpio(i)) {
             continue;

@@ -3,8 +3,9 @@
 #define ODriveEnums_h
 
 /* TODO: This file is dangerous because the enums could potentially change between API versions. Should transmit as part of the JSON.
-** To regenerate this file, nagivate to the top level of the ODrive repository and run:
-** python Firmware/interface_generator_stub.py --definitions Firmware/odrive-interface.yaml --template tools/arduino_enums_template.j2 --output Arduino/ODriveArduino/ODriveEnums.h
+** To regenerate this file, navigate to the top level of the ODrive repository and run:
+** python Firmware/hall_ab_interface.py Firmware/odrive-interface.yaml Firmware/hall_ab_interface.yaml --output Firmware/autogen/hall_ab-interface.yaml
+** python Firmware/interface_generator_stub.py --definitions Firmware/autogen/hall_ab-interface.yaml --template tools/arduino_enums_template.j2 --output Arduino/ODriveArduino/ODriveEnums.h
 */
 
 // ODrive.GpioMode
@@ -62,6 +63,7 @@ enum EncoderMode {
     ENCODER_MODE_INCREMENTAL                 = 0,
     ENCODER_MODE_HALL                        = 1,
     ENCODER_MODE_SINCOS                      = 2,
+    ENCODER_MODE_ABZP                        = 4,
     ENCODER_MODE_SPI_ABS_CUI                 = 256,
     ENCODER_MODE_SPI_ABS_AMS                 = 257,
     ENCODER_MODE_SPI_ABS_AEAT                = 258,
@@ -192,6 +194,8 @@ enum EncoderError {
     ENCODER_ERROR_ABS_SPI_COM_FAIL           = 0x00000080,
     ENCODER_ERROR_ABS_SPI_NOT_READY          = 0x00000100,
     ENCODER_ERROR_HALL_NOT_CALIBRATED_YET    = 0x00000200,
+    ENCODER_ERROR_PWM_CONFIG                 = 0x00001000,
+    ENCODER_ERROR_PWM_SIGNAL_LOST            = 0x00002000,
     ENCODER_ERROR_HALL_AB_CALIBRATION_FAILED = 0x00000400,
     ENCODER_ERROR_HALL_AB_PHASE_MISMATCH     = 0x00000800,
 };

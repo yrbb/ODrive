@@ -72,19 +72,19 @@ void PwmInput::on_capture(int channel, uint32_t timestamp) {
 }
 
 void PwmInput::on_capture() {
-    if(__HAL_TIM_GET_FLAG(htim_, TIM_FLAG_CC1)) {
+    if((htim_->Instance->DIER & TIM_IT_CC1) && __HAL_TIM_GET_FLAG(htim_, TIM_FLAG_CC1)) {
         __HAL_TIM_CLEAR_IT(htim_, TIM_IT_CC1);
         on_capture(0, htim_->Instance->CCR1);
     }
-    if(__HAL_TIM_GET_FLAG(htim_, TIM_FLAG_CC2)) {
+    if((htim_->Instance->DIER & TIM_IT_CC2) && __HAL_TIM_GET_FLAG(htim_, TIM_FLAG_CC2)) {
         __HAL_TIM_CLEAR_IT(htim_, TIM_IT_CC2);
         on_capture(1, htim_->Instance->CCR2);
     }
-    if(__HAL_TIM_GET_FLAG(htim_, TIM_FLAG_CC3)) {
+    if((htim_->Instance->DIER & TIM_IT_CC3) && __HAL_TIM_GET_FLAG(htim_, TIM_FLAG_CC3)) {
         __HAL_TIM_CLEAR_IT(htim_, TIM_IT_CC3);
         on_capture(2, htim_->Instance->CCR3);
     }
-    if(__HAL_TIM_GET_FLAG(htim_, TIM_FLAG_CC4)) {
+    if((htim_->Instance->DIER & TIM_IT_CC4) && __HAL_TIM_GET_FLAG(htim_, TIM_FLAG_CC4)) {
         __HAL_TIM_CLEAR_IT(htim_, TIM_IT_CC4);
         on_capture(3, htim_->Instance->CCR4);
     }

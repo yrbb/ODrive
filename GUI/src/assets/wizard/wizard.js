@@ -905,6 +905,8 @@ export let enumVars = {
         0: "ENCODER_MODE_INCREMENTAL",
         1: "ENCODER_MODE_HALL",
         2: "ENCODER_MODE_SINCOS",
+        3: "ENCODER_MODE_HALL_AB",
+        4: "ENCODER_MODE_ABZP",
         256: "ENCODER_MODE_SPI_ABS_CUI",
         257: "ENCODER_MODE_SPI_ABS_AMS",
         258: "ENCODER_MODE_SPI_ABS_AEAT",

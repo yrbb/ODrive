@@ -1,0 +1,301 @@
+[
+  {
+    "time": "2026-11-03T20:45:50.523059",
+    "event": "before",
+    "axes": [
+      {
+        "state": 1,
+        "armed": false,
+        "ready": true,
+        "hall_calibrated": true,
+        "hall_spread": 0.18650184571743011,
+        "encoder_max_cycles": 1851,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": true
+      },
+      {
+        "state": 1,
+        "armed": false,
+        "ready": true,
+        "hall_calibrated": true,
+        "hall_spread": 0.15838637948036194,
+        "encoder_max_cycles": 1824,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": true
+      }
+    ],
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "limits": [
+      200.0,
+      200.0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:45:50.566684",
+    "event": "calibration",
+    "axis": 1,
+    "message": "校准 1/4：电机 R/L",
+    "state": 4,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:45:54.846308",
+    "event": "calibration",
+    "axis": 1,
+    "message": "校准 2/4：Hall 极性",
+    "state": 1,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:45:58.233813",
+    "event": "calibration",
+    "axis": 1,
+    "message": "校准 3/4：AB offset",
+    "state": 7,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:46:23.288031",
+    "event": "calibration",
+    "axis": 1,
+    "message": "校准 3/4：AB offset",
+    "state": 7,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:46:39.238532",
+    "event": "calibration",
+    "axis": 1,
+    "message": "校准 4/4：Hall 边沿",
+    "state": 13,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:46:40.257966",
+    "event": "calibration",
+    "axis": 1,
+    "message": "校准 4/4：Hall 边沿 失败：设备错误：odrv.axis1.error=0x100 (ENCODER_FAILED)；odrv.axis1.encoder.error=0x400 (HALL_AB_CALIBRATION_FAILED)",
+    "state": 1,
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      256,
+      0,
+      1024,
+      0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:46:40.394370",
+    "event": "outcome",
+    "axis": 1,
+    "outcome": "failed",
+    "message": "校准 4/4：Hall 边沿 失败：设备错误：odrv.axis1.error=0x100 (ENCODER_FAILED)；odrv.axis1.encoder.error=0x400 (HALL_AB_CALIBRATION_FAILED)",
+    "axes": [
+      {
+        "state": 1,
+        "armed": false,
+        "ready": true,
+        "hall_calibrated": true,
+        "hall_spread": 0.18650184571743011,
+        "encoder_max_cycles": 1934,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": true
+      },
+      {
+        "state": 1,
+        "armed": false,
+        "ready": false,
+        "hall_calibrated": false,
+        "hall_spread": 0.15838637948036194,
+        "encoder_max_cycles": 2339,
+        "current_limit": 3.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": false
+      }
+    ],
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      256,
+      0,
+      1024,
+      0
+    ],
+    "diagnostic_code": 102,
+    "diagnostic": [
+      1.0,
+      3.0,
+      4.0,
+      -1.0,
+      1.0,
+      0.0,
+      6427.0,
+      2.6699347496032715,
+      12.566370964050293,
+      4.0,
+      0.0,
+      1.0,
+      1.0,
+      1.0,
+      0.0,
+      1.0,
+      694.0,
+      596.3739013671875,
+      1.0,
+      0.0,
+      1.0,
+      0.0,
+      0.6182354688644409,
+      1.0,
+      0.0,
+      -0.424871563911438,
+      1.0,
+      0.0,
+      -1.4833183288574219,
+      1.0,
+      0.0,
+      -2.491910696029663,
+      2.0,
+      0.015339851379394531,
+      2.685274600982666,
+      1.0,
+      0.0,
+      1.6460026502609253,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "time": "2026-11-03T20:46:40.517085",
+    "event": "final",
+    "axes": [
+      {
+        "state": 1,
+        "armed": false,
+        "ready": true,
+        "hall_calibrated": true,
+        "hall_spread": 0.18650184571743011,
+        "encoder_max_cycles": 1934,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": true
+      },
+      {
+        "state": 1,
+        "armed": false,
+        "ready": false,
+        "hall_calibrated": false,
+        "hall_spread": 0.15838637948036194,
+        "encoder_max_cycles": 2339,
+        "current_limit": 200.0,
+        "calibration_current": 3.0,
+        "pre_calibrated": false
+      }
+    ],
+    "errors": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      256,
+      0,
+      1024,
+      0
+    ]
+  }
+]

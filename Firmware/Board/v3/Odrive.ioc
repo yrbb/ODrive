@@ -1,3 +1,4 @@
+# Legacy upstream board template, not the v1.1 dedicated-Hall generation source. See docs/hall_ab_m0.md.
 #MicroXplorer Configuration settings - do not modify
 ADC1.Channel-0\#ChannelRegularConversion=ADC_CHANNEL_6
 ADC1.Channel-1\#ChannelInjectedConversion=ADC_CHANNEL_6

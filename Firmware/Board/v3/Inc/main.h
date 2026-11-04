@@ -56,9 +56,9 @@
 /* USER CODE BEGIN Includes */
 #include "stm32f4xx_hal.h"
 
-// Enabled explicitly by the dedicated bench build configuration.
-#ifndef HALL_AB_M0_TEST
-#define HALL_AB_M0_TEST 0
+// Selected by the v3.6-56V-v1.1 hardware build target.
+#ifndef BOARD_V11
+#define BOARD_V11 0
 #endif
 
 #if HW_VERSION_MAJOR == 3 && HW_VERSION_MINOR == 1 \
@@ -82,6 +82,22 @@
 #define TIM_APB1_DEADTIME_CLOCKS 50
 // #define TIM_APB1_DEADTIME_CLOCKS 40
 #define TIM_1_8_RCR 2
+
+#if BOARD_V11
+// v1.1: dedicated Hall inputs; the encoder connectors carry ABZ only.
+#define M0_HALL_A_Pin GPIO_PIN_4
+#define M0_HALL_A_GPIO_Port GPIOC
+#define M0_HALL_B_Pin GPIO_PIN_12
+#define M0_HALL_B_GPIO_Port GPIOB
+#define M0_HALL_C_Pin GPIO_PIN_3
+#define M0_HALL_C_GPIO_Port GPIOA
+#define M1_HALL_A_Pin GPIO_PIN_13
+#define M1_HALL_A_GPIO_Port GPIOC
+#define M1_HALL_B_Pin GPIO_PIN_14
+#define M1_HALL_B_GPIO_Port GPIOC
+#define M1_HALL_C_Pin GPIO_PIN_2
+#define M1_HALL_C_GPIO_Port GPIOA
+#endif
 
 #define M0_nCS_Pin GPIO_PIN_13
 #define M0_nCS_GPIO_Port GPIOC

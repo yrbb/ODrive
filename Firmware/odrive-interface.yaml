@@ -1246,8 +1246,24 @@ interfaces:
           ABS_SPI_COM_FAIL:
           ABS_SPI_NOT_READY:
           HALL_NOT_CALIBRATED_YET:
+          PWM_CONFIG:
+            bit: 12
+            doc: Invalid ABZP PWM mapping or conflicting P GPIO/EXTI assignment.
+          PWM_SIGNAL_LOST:
+            bit: 13
+            doc: ABZP PWM electrical-angle signal became invalid or stale while armed.
       is_ready: readonly bool
+      reboot_required: {type: readonly bool, c_name: mode_changed_, doc: Encoder wiring or mode changed; save configuration and reboot before enabling this axis.}
       index_found: readonly bool
+      pwm_valid: readonly bool
+      pwm_phase_initialized: readonly bool
+      pwm_period: {type: readonly float32, unit: s}
+      pwm_duty: readonly float32
+      pwm_duty_min_seen: readonly float32
+      pwm_duty_max_seen: readonly float32
+      pwm_capture_count: {type: readonly int32, doc: AB count at the beginning of the last encoded PWM frame.}
+      pwm_frame_count: readonly uint32
+      pwm_invalid_frames: readonly uint32
       shadow_count: 
         type: readonly int32
         unit: counts
@@ -1298,7 +1314,7 @@ interfaces:
       config:
         c_is_class: False
         attributes:
-          mode: Mode
+          mode: {type: Mode, c_setter: set_mode}
           use_index: 
             type: bool
             c_setter: set_use_index
@@ -1357,7 +1373,20 @@ interfaces:
           sincos_gpio_pin_cos:
             type: uint16
             doc: Analog cosine signal of a sin/cos encoder. The corresponding GPIO must be in `GPIO_MODE_ANALOG_IN`.
+          pwm_phase_calibrated:
+            type: bool
+            c_setter: set_pwm_phase_calibrated
+            doc: The ABZP duty mapping has been calibrated against the saved AB/Z phase reference.
+          pwm_gpio_pin: {c_setter: set_pwm_gpio_pin, type: uint16, doc: PWM angle capture on GPIO1/PA0 or GPIO2/PA1; requires reboot and disables UART A. Must not share another input/output.}
+          pwm_counts_per_period: {c_setter: set_pwm_counts_per_period, type: int32, doc: AB counts per PWM angle cycle; must equal cpr / motor pole_pairs.}
+          pwm_duty_min: {c_setter: set_pwm_duty_min, type: float32, doc: Measured PWM duty at the beginning of its angle range.}
+          pwm_duty_max: {c_setter: set_pwm_duty_max, type: float32, doc: Measured PWM duty at the end of its angle range.}
+          pwm_direction: {c_setter: set_pwm_direction, type: int32, doc: PWM angle direction relative to AB count; either -1 or +1.}
+          pwm_count_offset: {c_setter: set_pwm_count_offset, type: float32, doc: PWM zero in counts relative to the saved AB calibration reference.}
     functions:
+      get_pwm_sample:
+        out: {sequence: uint32, duty: float32, count: int32, valid: bool}
+        doc: Returns one coherent PWM frame and its simultaneous AB count for calibration.
       set_linear_count:
         in:
           count: 
@@ -1584,6 +1613,9 @@ valuetypes:
       INCREMENTAL:
       HALL:
       SINCOS:
+      ABZP:
+        value: 4
+        doc: AB feedback with a PWM electrical-angle startup reference and optional Z calibration.
       SPI_ABS_CUI:
         value: 0x100
         doc: Compatible with CUI AMT23xx

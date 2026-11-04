@@ -1,0 +1,5 @@
+# Custom v1.1 EG3113/INA240A1 board: both axes, all encoder modes.
+CONFIG_BOARD_VERSION=v3.6-56V-v1.1
+CONFIG_DEBUG=false
+CONFIG_DOCTEST=false
+CONFIG_USE_LTO=false

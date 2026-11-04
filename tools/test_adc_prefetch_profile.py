@@ -1,4 +1,4 @@
-"""Check the real HAL configuration for the Hall/AB and legacy builds.
+"""Check the real HAL configuration for the v1.1 and legacy builds.
 
 The hardware regression is the bounded velocity probe documented in analysis/.
 This check prevents applying its Flash workaround to the stable legacy build or
@@ -22,7 +22,7 @@ class AdcPrefetchProfileTests(unittest.TestCase):
         command = [compiler, "-E", "-dM", "-x", "c", "-mcpu=cortex-m4",
                    "-mthumb", "-DSTM32F405xx"]
         if feature is not None:
-            command.append(f"-DHALL_AB_M0_TEST={feature}")
+            command.append(f"-DBOARD_V11={feature}")
         for include in ["Board/v3/Inc", "ThirdParty/STM32F4xx_HAL_Driver/Inc",
                         "ThirdParty/CMSIS/Device/ST/STM32F4xx/Include",
                         "ThirdParty/CMSIS/Include"]:
@@ -35,7 +35,7 @@ class AdcPrefetchProfileTests(unittest.TestCase):
         return {name: int(macros[name].rstrip("ULul"), 0) for name in
                 ["PREFETCH_ENABLE", "INSTRUCTION_CACHE_ENABLE", "DATA_CACHE_ENABLE"]}
 
-    def test_hall_ab_disables_prefetch_but_keeps_both_caches(self):
+    def test_v11_disables_prefetch_but_keeps_both_caches(self):
         self.assertEqual(self.profile(1), {"PREFETCH_ENABLE": 0,
                          "INSTRUCTION_CACHE_ENABLE": 1, "DATA_CACHE_ENABLE": 1})
 

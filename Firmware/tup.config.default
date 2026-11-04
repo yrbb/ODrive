@@ -1,6 +1,5 @@
 # Copy this file to tup.config and adapt it to your needs
-# Hall+AB is disabled unless CONFIG_HALL_AB_M0_TEST=true (see tup.config.hall_ab).
-# make sure this fits your board
+# For the custom v1.1 board use tup.config.v1_1; legacy targets use legacy pins.
 #CONFIG_BOARD_VERSION=v3.6-56V
 CONFIG_DEBUG=false
 CONFIG_DOCTEST=false

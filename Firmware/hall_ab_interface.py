@@ -1,4 +1,4 @@
-"""Add the bench-only interface without changing the stable interface definition."""
+"""Add Hall+AB fields without replacing existing interface entries."""
 import argparse
 import copy
 from pathlib import Path

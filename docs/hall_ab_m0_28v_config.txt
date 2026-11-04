@@ -1,3 +1,4 @@
+# 历史旧板参数记录；当前 v1.1 接线及 NVM v6 迁移见 hall_ab_m0.md，不可整份恢复或沿用旧标定。
 # hall_ab 固件：M0 / axis0，20 极对，MT6835 16384 CPR，28 V 空载台架初始配置。
 # 两轴均处于 IDLE 时设置；使用当前分支的 odrivetool 和枚举。
 # KT 暂按相电流峰值定义；若厂家单位是 Nm/Arms，torque_constant 改为 1.21908。

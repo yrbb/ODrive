@@ -85,10 +85,19 @@ void MX_GPIO_Init(void)
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOD_CLK_ENABLE();
 
-#if HALL_AB_M0_TEST
-  // Set M1 off levels as soon as GPIO clocks are available. The custom
-  // schematic marks legacy EN_GATE/PB12 NC, so do not rely on that signal.
+#if BOARD_V11
+  // Set both power stages off before the timers take ownership.
+  // PB12 is now M0 Hall B, not a gate enable.
   // EG3113 HIN is active-high and LIN is active-low.
+  HAL_GPIO_WritePin(GPIOB, M0_AL_Pin | M0_BL_Pin | M0_CL_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIOA, M0_AH_Pin | M0_BH_Pin | M0_CH_Pin, GPIO_PIN_RESET);
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  GPIO_InitStruct.Pin = M0_AL_Pin | M0_BL_Pin | M0_CL_Pin;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = M0_AH_Pin | M0_BH_Pin | M0_CH_Pin;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
   HAL_GPIO_WritePin(M1_AL_GPIO_Port, M1_AL_Pin, GPIO_PIN_SET);
   HAL_GPIO_WritePin(GPIOB, M1_BL_Pin | M1_CL_Pin, GPIO_PIN_SET);
   HAL_GPIO_WritePin(GPIOC, M1_AH_Pin | M1_BH_Pin | M1_CH_Pin, GPIO_PIN_RESET);
@@ -109,12 +118,31 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
-  // The external SPI bus is unused in this prototype: never drive it.
+  // SPI pins remain inputs until SPI3 initialization.
   GPIO_InitStruct.Pin = GPIO_PIN_10 | GPIO_PIN_11 | GPIO_PIN_12;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
-#endif
 
+  HAL_GPIO_WritePin(GPIO_7_GPIO_Port, GPIO_7_Pin, GPIO_PIN_SET);
+  HAL_GPIO_WritePin(GPIO_8_GPIO_Port, GPIO_8_Pin, GPIO_PIN_SET);
+  // CS/P may be driven by the encoder: remain inputs until mode setup.
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  GPIO_InitStruct.Pin = GPIO_7_Pin;
+  HAL_GPIO_Init(GPIO_7_GPIO_Port, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = GPIO_8_Pin;
+  HAL_GPIO_Init(GPIO_8_GPIO_Port, &GPIO_InitStruct);
+
+  // Dedicated Hall pins must never pass through the legacy output setup.
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  GPIO_InitStruct.Pin = M0_HALL_C_Pin | M1_HALL_C_Pin;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = M0_HALL_B_Pin;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+  GPIO_InitStruct.Pin = M0_HALL_A_Pin | M1_HALL_A_Pin | M1_HALL_B_Pin;
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+#else
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(GPIOC, M0_nCS_Pin|M1_nCS_Pin, GPIO_PIN_SET);
 
@@ -128,18 +156,26 @@ void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : PCPin PCPin PCPin */
+#endif
+
+  /* ABZ index inputs; Hall inputs are configured separately above. */
+#if BOARD_V11
+  GPIO_InitStruct.Pin = M1_ENC_Z_Pin|M0_ENC_Z_Pin;
+#else
   GPIO_InitStruct.Pin = M1_ENC_Z_Pin|GPIO_5_Pin|M0_ENC_Z_Pin;
+#endif
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
+#if !BOARD_V11
   /*Configure GPIO pin : PtPin */
   GPIO_InitStruct.Pin = EN_GATE_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(EN_GATE_GPIO_Port, &GPIO_InitStruct);
+#endif
 
   /*Configure GPIO pin : PtPin */
   GPIO_InitStruct.Pin = nFAULT_Pin;

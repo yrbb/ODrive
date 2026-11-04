@@ -189,6 +189,7 @@ public:
     void do_fast_checks();
     void sampling_cb();
     void control_loop_cb(uint32_t timestamp);
+    void update_error_gpio();
 
     Axis& get_axis(int num) { return axes[num]; }
 

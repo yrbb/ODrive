@@ -24,7 +24,7 @@ int hall_at(double phase, int hall_direction) {
 }
 }
 
-TEST_CASE("hall_ab: TIM2 low-word wrap is bidirectional") {
+TEST_CASE("hall_ab: timer low-word wrap is bidirectional") {
     CHECK(hall_ab::delta16(0, 65535) == 1);
     CHECK(hall_ab::delta16(65535, 0) == -1);
     CHECK(hall_ab::delta16(3, 65530) == 9);
@@ -57,6 +57,7 @@ TEST_CASE("hall_ab: stable stationary startup never requests a scan") {
         REQUIRE(c.valid());
         for (int state = 0; state < 6; ++state) {
             hall_ab::Tracker t;
+            REQUIRE(t.prepare(c));
             for (int sample = 0; sample < 20; ++sample)
                 REQUIRE(t.update(c, state, 0.0f, 0.000125f, 0.9f, 1.0f));
             CHECK(t.ready);
@@ -73,6 +74,7 @@ TEST_CASE("hall_ab: quantized AB converges in both Hall and AB directions and re
     for (int cpr : {4096, 16384}) for (int hd : {-1, 1}) for (int ad : {-1, 1}) {
         auto c = calibration(hd, ad, cpr);
         hall_ab::Tracker t;
+        REQUIRE(t.prepare(c));
         constexpr float dt = 0.000125f;
         const float k = hall_ab::tau * 20 / cpr;
         double actual = 0.08;
@@ -111,6 +113,7 @@ TEST_CASE("hall_ab: calibrated session seed survives stable startup and offset t
         REQUIRE(c.valid());
         for (int state = 0; state < 6; ++state) {
             hall_ab::Tracker t;
+            REQUIRE(t.prepare(c));
             float seed = hall_ab::wrap(c.center(state) + 0.35f);
             for (int i = 0; i < 4; ++i)
                 REQUIRE(t.update(c, state, 0, 0.000125f, 0.9f, 1, seed));
@@ -123,16 +126,17 @@ TEST_CASE("hall_ab: calibrated session seed survives stable startup and offset t
 TEST_CASE("hall_ab: illegal transitions, stuck Hall and excessive residual fail closed") {
     auto c = calibration();
     hall_ab::Tracker t;
+    REQUIRE(t.prepare(c));
     for (int i = 0; i < 3; ++i) REQUIRE(t.update(c, 0, 0, 0.000125f, 0.9f, 1));
     CHECK_FALSE(t.update(c, 2, 0, 0.000125f, 0.9f, 1));
     CHECK_FALSE(t.ready);
     CHECK_FALSE(t.update(c, 0, 0, 0.000125f, 0.9f, 1));
-    t = {};
+    REQUIRE(t.prepare(c));
     for (int i = 0; i < 3; ++i) REQUIRE(t.update(c, 0, 0, 0.000125f, 0.9f, 1));
     CHECK_FALSE(t.update(c, 0, 1.6f, 0.000125f, 0.9f, 1));
-    t = {};
+    REQUIRE(t.prepare(c));
     CHECK_FALSE(t.update(c, -1, 0, 0.000125f, 0.9f, 1));
-    t = {};
+    REQUIRE(t.prepare(c));
     CHECK_FALSE(t.update(c, 0, 0, 0.000125f, NAN, 1));
 }
 
@@ -184,6 +188,7 @@ TEST_CASE("hall_ab: nonuniform sectors and physical directional hysteresis survi
         double actual = 0.22;
         int hall = hd > 0 ? 0 : 5;
         hall_ab::Tracker t;
+        REQUIRE(t.prepare(c));
         const float dt = 0.000125f;
         const float k = hall_ab::tau * 20 / c.cpr;
         int previous = std::floor(ad * actual / k);
@@ -214,12 +219,13 @@ TEST_CASE("hall_ab: corrupted geometry and nonfinite sample periods cannot becom
     c.max_deviation = -0.01f;
     CHECK_FALSE(c.valid());
     hall_ab::Tracker t;
+    CHECK_FALSE(t.prepare(c));
     for (int i = 0; i < 2; ++i) CHECK(t.update(c, 0, 0, 0.000125f, 0.9f, 1));
     CHECK_FALSE(t.update(c, 0, 0, 0.000125f, 0.9f, 1));
     CHECK(t.failed);
     CHECK_FALSE(t.ready);
     c = calibration();
-    t = {};
+    REQUIRE(t.prepare(c));
     CHECK_FALSE(t.update(c, 0, 0, INFINITY, 0.9f, 1));
     CHECK(t.failed);
 }
@@ -228,6 +234,7 @@ TEST_CASE("hall_ab: slow persistent AB loss cannot hide behind Hall phase correc
     for (int hd : {-1, 1}) for (int ad : {-1, 1}) for (int motion : {-1, 1}) {
         auto c = calibration(hd, ad);
         hall_ab::Tracker t;
+        REQUIRE(t.prepare(c));
         const float dt = 0.000125f;
         const float k = hall_ab::tau * 20 / c.cpr;
         double actual = 0.05;
@@ -269,8 +276,92 @@ TEST_CASE("hall_ab: a count jump cannot wrap around to an apparently plausible p
     auto c = calibration();
     for (float jump : {-hall_ab::tau, hall_ab::tau}) {
         hall_ab::Tracker t;
+        REQUIRE(t.prepare(c));
         for (int i = 0; i < 3; ++i) REQUIRE(t.update(c, 0, 0, 0.000125f, 0.9f, 1));
         CHECK_FALSE(t.update(c, 0, jump, 0.000125f, 0.9f, 1));
         CHECK_FALSE(t.ready);
+    }
+}
+
+TEST_CASE("hall_ab: two axes retain independent phase, calibration and fault state") {
+    auto c0 = calibration(1, 1, 16384);
+    auto c1 = calibration(-1, -1, 4096);
+    c1.pole_pairs = 7;
+    hall_ab::Tracker t0, t1;
+    REQUIRE(t0.prepare(c0));
+    REQUIRE(t1.prepare(c1));
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(t0.update(c0, 0, 0, 0.000125f, 0.9f, 1.0f));
+        REQUIRE(t1.update(c1, 4, 0, 0.000125f, 0.9f, 1.0f));
+    }
+    CHECK(t0.ready);
+    CHECK(t1.ready);
+    CHECK(std::abs(hall_ab::wrap(t0.phase - t1.phase)) > 0.5f);
+    float phase1 = t1.phase;
+    CHECK_FALSE(t0.update(c0, -1, 0, 0.000125f, 0.9f, 1.0f));
+    CHECK(t0.failed);
+    REQUIRE(t1.update(c1, 4, 0, 0.000125f, 0.9f, 1.0f));
+    CHECK_FALSE(t1.failed);
+    CHECK(t1.phase == phase1);
+    CHECK(c1.cpr == 4096);
+    CHECK(c1.pole_pairs == 7);
+    CHECK(c1.ab_direction == -1);
+}
+
+TEST_CASE("hall_ab: reacquisition retains prepared geometry and resets tracking history") {
+    auto c = calibration();
+    hall_ab::Tracker t;
+    REQUIRE(t.prepare(c));
+    for (int i = 0; i < 3; ++i) REQUIRE(t.update(c, 0, 0, 0.000125f, 0.9f, 1));
+    CHECK_FALSE(t.update(c, 3, 0, 0.000125f, 0.9f, 1));
+    REQUIRE(t.failed);
+    t.reset();
+    CHECK_FALSE(t.ready);
+    CHECK_FALSE(t.failed);
+    CHECK_FALSE(t.locked);
+    CHECK(t.edges == 0);
+    for (int i = 0; i < 3; ++i) REQUIRE(t.update(c, 3, 0, 0.000125f, 0.9f, 1));
+    REQUIRE(t.ready);
+    CHECK(t.phase == doctest::Approx(c.center(3)));
+    CHECK(t.correction_velocity == 0);
+
+    c.forward[0] = NAN;
+    CHECK_FALSE(t.prepare(c));
+    t.reset();
+    for (int i = 0; i < 2; ++i) CHECK(t.update(c, 0, 0, 0.000125f, 0.9f, 1));
+    CHECK_FALSE(t.update(c, 0, 0, 0.000125f, 0.9f, 1));
+    CHECK_FALSE(t.ready);
+}
+
+TEST_CASE("hall_ab: collector tolerates boundary bounce without masking sector reversal") {
+    for (int hd : {-1, 1}) for (int ad : {-1, 1}) for (int motion : {-1, 1}) {
+        auto c = calibration(hd, ad);
+        hall_ab::Collector collector;
+        float phase = 0.07f;
+        float increment = motion * 0.009f;
+        float k = hall_ab::tau * 20 / c.cpr;
+        int previous = static_cast<int>(std::floor(ad * phase / k));
+        for (int i = 0; i < 30000; ++i) {
+            // Inject a 4-count cogging rebound right after an edge crossing.
+            float actual = (i == 610 || i == 611) ? (phase - 4.0f * motion * k) : (phase + increment);
+            if (i != 610 && i != 611) phase = actual;
+            int count = static_cast<int>(std::floor(ad * actual / k));
+            collector.sample(hall_at(actual, hd), hall_ab::wrap(actual), count - previous,
+                motion, std::abs(increment) / k);
+            previous = count;
+        }
+        std::array<float, 6> edges;
+        float spread = 0;
+        REQUIRE(collector.finish(edges, 20, 0.2f, 0.02f, motion * ad, spread));
+        CHECK(collector.hall_direction == hd);
+        for (int i = 0; i < 6; ++i)
+            CHECK(std::abs(hall_ab::wrap(edges[i] - c.forward[i])) < 0.01f);
+
+        // A true reversal across two distinct boundaries must still fail.
+        auto reversed = collector;
+        reversed.sample((reversed.last_hall - motion * hd + 6) % 6, 0.1f, 0, motion, 1.0f);
+        reversed.sample((reversed.last_hall - motion * hd + 6) % 6, 0.2f, 0, motion, 1.0f);
+        CHECK(reversed.failed);
+        CHECK_FALSE(reversed.finish(edges, 20, 0.2f, 0.02f, motion * ad, spread));
     }
 }

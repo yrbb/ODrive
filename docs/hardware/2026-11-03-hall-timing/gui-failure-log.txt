@@ -1,0 +1,9 @@
+Observed in existing ODrive Control console via accessibility, 2026-11-03.
+[19:56:50.960] 校准 4/4：Hall 边沿
+[19:57:51.771] 校准 4/4：Hall 边沿 失败：设备错误：odrv.axis0.error=0x40 (MOTOR_FAILED)；odrv.axis0.motor.error=0x2000010 (CONTROL_DEADLINE_MISSED - BAD_TIMING)
+[19:58:52.291] ← dump_errors(True)
+[19:58:52.300] → axis0/axis1 MOTOR_FAILED; motor CONTROL_DEADLINE_MISSED - BAD_TIMING
+[19:59:02.909] ← dump_errors(True)
+[19:59:02.918] → No errors
+[19:59:59.295] 校准 4/4：Hall 边沿
+[20:01:00.125] 校准 4/4：Hall 边沿 失败：设备错误：odrv.axis1.error=0x40 (MOTOR_FAILED)；odrv.axis1.motor.error=0x2000010 (CONTROL_DEADLINE_MISSED - BAD_TIMING)

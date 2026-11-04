@@ -1,0 +1,890 @@
+[
+  {
+    "label": "before",
+    "time": "2026-11-03T20:23:35.073968",
+    "error": 0,
+    "system_stats.uptime": 421077,
+    "axis0.error": 64,
+    "axis0.current_state": 1,
+    "axis0.motor.is_armed": 0,
+    "axis0.motor.error": 33554448,
+    "axis0.encoder.error": 0,
+    "axis0.encoder.is_ready": 1,
+    "axis0.encoder.config.pre_calibrated": 1,
+    "axis0.encoder.hall_ab_calibrated": 1,
+    "axis0.encoder.hall_ab_edges": 0,
+    "axis0.encoder.vel_estimate": 0.0,
+    "axis1.error": 64,
+    "axis1.current_state": 1,
+    "axis1.motor.is_armed": 0,
+    "axis1.motor.error": 33554448,
+    "axis1.encoder.error": 0,
+    "axis1.encoder.is_ready": 1,
+    "axis1.encoder.config.pre_calibrated": 1,
+    "axis1.encoder.hall_ab_calibrated": 1,
+    "axis1.encoder.hall_ab_edges": 0,
+    "axis1.encoder.vel_estimate": 0.0
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.103333"
+  },
+  {
+    "axis": "axis0",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.113445"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.124333"
+  },
+  {
+    "axis": "axis0",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.134316"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.145318"
+  },
+  {
+    "axis": "axis0",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.155437"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.166327"
+  },
+  {
+    "axis": "axis0",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.176442"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.186702"
+  },
+  {
+    "axis": "axis0",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.196321"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.208320"
+  },
+  {
+    "axis": "axis0",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.218826"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.231346"
+  },
+  {
+    "axis": "axis0",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.241325"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.253211"
+  },
+  {
+    "axis": "axis0",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.263075"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.273322"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.278693"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.288820"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.299453"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.305192"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.315322"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.326317"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.332072"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.342317"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.353090"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.358823"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.368810"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.380175"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.385810"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.396065"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.407566"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.413431"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.423195"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.433829"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.439472"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.449819"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.461749"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.467573"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.479337"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.492577"
+  },
+  {
+    "axis": "axis1",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7307,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.502836"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.513819"
+  },
+  {
+    "axis": "axis1",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7307,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.523571"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.534329"
+  },
+  {
+    "axis": "axis1",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7307,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.544067"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.555708"
+  },
+  {
+    "axis": "axis1",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7307,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.564809"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.575689"
+  },
+  {
+    "axis": "axis1",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7307,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.585812"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.596443"
+  },
+  {
+    "axis": "axis1",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7307,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.606081"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.617060"
+  },
+  {
+    "axis": "axis1",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7307,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.627070"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.638185"
+  },
+  {
+    "axis": "axis1",
+    "reset": false,
+    "arm_delay": null,
+    "motor_errors": [
+      0,
+      0
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7307,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.648091"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.658826"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.664561"
+  },
+  {
+    "axis": "axis1",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7428,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.674697"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.685943"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.691688"
+  },
+  {
+    "axis": "axis1",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7428,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.702323"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.714069"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.719702"
+  },
+  {
+    "axis": "axis1",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7428,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.730779"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.742457"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.748207"
+  },
+  {
+    "axis": "axis1",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7428,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.758571"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.769441"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.775196"
+  },
+  {
+    "axis": "axis1",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7428,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.785574"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.796079"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.801704"
+  },
+  {
+    "axis": "axis1",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7429,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.812208"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.822443"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.828328"
+  },
+  {
+    "axis": "axis1",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7430,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.838447"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.849702"
+  },
+  {
+    "write": "axis1.encoder.config.pre_calibrated",
+    "value": 1,
+    "time": "2026-11-03T20:23:35.855325"
+  },
+  {
+    "axis": "axis1",
+    "reset": true,
+    "arm_delay": null,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1811,
+    "encoder_max": 7430,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.865322"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.875330"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 0,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1828,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.889338"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.899848"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 2e-05,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1828,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.914704"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.925210"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 4e-05,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1828,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.939443"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.951289"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 6e-05,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1830,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.966341"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:35.978718"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 8e-05,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1830,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:35.993451"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:36.005332"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 0.0001,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1828,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:36.019334"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:36.029828"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 0.00012,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1828,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:36.044840"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:36.056580"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 0.00015,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1829,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:36.071091"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:36.083209"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 0.0002,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1828,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:36.097337"
+  },
+  {
+    "write": "axis0.encoder.config.pre_calibrated",
+    "value": 0,
+    "time": "2026-11-03T20:23:36.109084"
+  },
+  {
+    "axis": "axis0",
+    "reset": true,
+    "arm_delay": 0.00025,
+    "motor_errors": [
+      33554448,
+      33554448
+    ],
+    "encoder_length": 1827,
+    "encoder_max": 7445,
+    "ready": 1,
+    "time": "2026-11-03T20:23:36.123841"
+  },
+  {
+    "label": "after; last fault retained",
+    "time": "2026-11-03T20:23:36.124138",
+    "error": 0,
+    "system_stats.uptime": 422124,
+    "axis0.error": 64,
+    "axis0.current_state": 1,
+    "axis0.motor.is_armed": 0,
+    "axis0.motor.error": 33554448,
+    "axis0.encoder.error": 0,
+    "axis0.encoder.is_ready": 1,
+    "axis0.encoder.config.pre_calibrated": 1,
+    "axis0.encoder.hall_ab_calibrated": 1,
+    "axis0.encoder.hall_ab_edges": 0,
+    "axis0.encoder.vel_estimate": 0.0,
+    "axis1.error": 64,
+    "axis1.current_state": 1,
+    "axis1.motor.is_armed": 0,
+    "axis1.motor.error": 33554448,
+    "axis1.encoder.error": 0,
+    "axis1.encoder.is_ready": 1,
+    "axis1.encoder.config.pre_calibrated": 1,
+    "axis1.encoder.hall_ab_calibrated": 1,
+    "axis1.encoder.hall_ab_edges": 0,
+    "axis1.encoder.vel_estimate": 0.0
+  }
+]
