@@ -225,6 +225,25 @@ void MX_TIM3_Init(void)
     _Error_Handler(__FILE__, __LINE__);
   }
 
+#if BOARD_V11
+  /* PC9/TI4: latch the AB counter on a filtered Z rise (CH4) and fall (CH3). */
+  TIM_IC_InitTypeDef index_capture = {0};
+  index_capture.ICPrescaler = TIM_ICPSC_DIV1;
+  index_capture.ICFilter = 15; /* Eight samples at fDTS/32. */
+  index_capture.ICPolarity = TIM_INPUTCHANNELPOLARITY_RISING;
+  index_capture.ICSelection = TIM_ICSELECTION_DIRECTTI;
+  if (HAL_TIM_IC_ConfigChannel(&htim3, &index_capture, TIM_CHANNEL_4) != HAL_OK)
+  {
+    _Error_Handler(__FILE__, __LINE__);
+  }
+  index_capture.ICPolarity = TIM_INPUTCHANNELPOLARITY_FALLING;
+  index_capture.ICSelection = TIM_ICSELECTION_INDIRECTTI;
+  if (HAL_TIM_IC_ConfigChannel(&htim3, &index_capture, TIM_CHANNEL_3) != HAL_OK)
+  {
+    _Error_Handler(__FILE__, __LINE__);
+  }
+#endif
+
 }
 /* TIM4 init function */
 void MX_TIM4_Init(void)

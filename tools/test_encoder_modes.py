@@ -25,9 +25,11 @@ class EncoderModeTests(unittest.TestCase):
             'void Encoder::Config_t::set_mode', 'void Encoder::Config_t::set_use_index',
             'void Encoder::Config_t::set_abs_spi_cs_gpio_pin',
             'bool Encoder::config_matches_mode', 'bool Encoder::validate_config',
-            'void Encoder::set_error', 'void Encoder::set_idx_subscribe', 'bool Encoder::validate_pwm_config', 'bool Encoder::Config_t::prepare_pwm_config_change',
+            'void Encoder::set_error', 'void Encoder::set_idx_subscribe', 'void Encoder::stop_idx_capture',
+            'bool Encoder::validate_pwm_config', 'bool Encoder::Config_t::prepare_pwm_config_change',
             'void Encoder::Config_t::set_pwm_phase_calibrated', 'void Encoder::Config_t::set_pwm_gpio_pin',
             'bool Encoder::update_pwm_phase', 'std::tuple<uint32_t, float, int32_t, bool> Encoder::get_pwm_sample',
+            'std::tuple<uint32_t, uint32_t, uint32_t, int32_t, bool> Encoder::get_pwm_measurement',
             'uint8_t ams_parity', 'uint8_t cui_parity', 'void Encoder::abs_spi_cb',
         ))
         shim = r'''
@@ -39,6 +41,10 @@ class EncoderModeTests(unittest.TestCase):
 #include "pwm_phase.hpp"
 struct { uint32_t CNT=0; } tim5;
 auto* TIM5=&tim5;
+struct { uint32_t DIER=0, CCER=0, SR=0; } tim3;
+auto* TIM3=&tim3;
+constexpr uint32_t TIM_DIER_CC3IE=8, TIM_DIER_CC4IE=16, TIM_CCER_CC3E=256, TIM_CCER_CC4E=4096;
+constexpr uint32_t TIM_SR_CC3IF=8, TIM_SR_CC4IF=16, TIM_SR_CC3OF=2048, TIM_SR_CC4OF=4096;
 constexpr uint32_t TIM_APB1_CLOCK_HZ=84000000;
 namespace fibre { bool is_endpoint_ref_valid(int value) {return value!=0;} }
 void enc_index_cb_wrapper(void*) {}
@@ -75,7 +81,7 @@ struct Encoder {
         Mode mode = MODE_INCREMENTAL;
         bool pwm_phase_calibrated=false; unsigned pwm_gpio_pin=1; int pwm_counts_per_period=1024, pwm_direction=1;
         float pwm_duty_min=.02f,pwm_duty_max=.98f,pwm_count_offset=0;
-        bool find_idx_on_lockin_only=false,pre_calibrated=false, hall_polarity_calibrated=false, use_index=false;
+        bool find_idx_on_lockin_only=false,pre_calibrated=false, hall_polarity_calibrated=false, use_index=false,use_index_offset=true;
         Cal hall_ab_calibration;
         int direction=1, phase_offset=0, cpr=16384;
         float phase_offset_float=0;
@@ -88,6 +94,7 @@ struct Encoder {
     Axis* axis_;
     Mode mode_=MODE_INCREMENTAL;
     bool mode_changed_=false, is_ready_=false, index_found_=false, index_pending_=false, hall_ab_offset_valid_=false;
+    bool index_have_rise_=false;
     Cal hall_ab_tracker_;
     Gpio index_gpio_{true},pwm_gpio_{false};
     bool pwm_phase_initialized_=false,pwm_capture_active_=false,pwm_have_valid_frame_=false,pwm_valid_=false;
@@ -96,6 +103,7 @@ struct Encoder {
     int32_t shadow_count_=0,pwm_capture_count_=0,tim_cnt_sample_=0,count_in_cpr_=0;
     pwm_phase::Capture pwm_capture_; pwm_phase::Startup pwm_startup_;
     bool update_pwm_phase(); std::tuple<uint32_t,float,int32_t,bool> get_pwm_sample();
+    std::tuple<uint32_t,uint32_t,uint32_t,int32_t,bool> get_pwm_measurement();
     void set_circular_count(int32_t v,bool) {count_in_cpr_=v;}
 
     int error_=0, pos_abs_=0, subscriptions=0;
@@ -107,6 +115,7 @@ struct Encoder {
     void pwm_stop() {pwm_capture_active_=false;}
     void set_error(Error);
     void set_idx_subscribe(bool override_enable=false);
+    void stop_idx_capture();
     bool config_matches_mode(); bool validate_config(); bool validate_pwm_config(); void abs_spi_cb(bool);
 };
 struct Axis { enum { AXIS_STATE_IDLE=1,ERROR_ENCODER_FAILED=8 }; int current_state_=1, axis_num_=0,error_=0;
@@ -127,7 +136,7 @@ void reset() {
         axes[i].axis_num_=i;
         axes[i].controller_.config_.load_encoder_axis=i;
         auto& e=axes[i].encoder_;
-        e.axis_=&axes[i]; e.config_.parent=&e; e.config_.abs_spi_cs_gpio_pin=7+i; e.config_.pwm_gpio_pin=1+i; e.index_gpio_=get_gpio(i==0?11:14);
+        e.axis_=&axes[i]; e.config_.parent=&e; e.config_.abs_spi_cs_gpio_pin=7+i; e.config_.pwm_gpio_pin=7+i; e.index_gpio_=get_gpio(i==0?11:14);
     }
 }
 int main() {
@@ -153,6 +162,12 @@ int main() {
         e.config_.set_mode(from); assert(!e.config_matches_mode()); // no reuse of old calibration
     }
     reset(); auto& e=axes[0].encoder_;
+    e.config_.pre_calibrated=e.config_.use_index=true;
+    e.config_.phase_offset=-1240;e.config_.phase_offset_float=-0.25f;
+    e.config_.set_mode(E::MODE_ABZP);
+    assert(e.config_.pre_calibrated && e.config_.use_index && e.config_.direction==1);
+    assert(e.config_.phase_offset==-1240 && e.config_.phase_offset_float==-0.25f && !e.config_.pwm_phase_calibrated);
+    reset();
     axes[0].motor_.is_armed_=true;
     e.config_.set_pwm_phase_calibrated(false);assert(e.error_==0 && axes[0].motor_.is_armed_);
     e.config_.set_mode(E::MODE_HALL_AB); assert(e.config_.mode==E::MODE_INCREMENTAL);
@@ -180,19 +195,45 @@ int main() {
     for (auto& a:axes) { a.encoder_.mode_=a.encoder_.config_.mode=E::MODE_ABZP; a.encoder_.config_.cpr=20480; }
     auto& p0=axes[0].encoder_; auto& p1=axes[1].encoder_;
     assert(p0.validate_config() && p1.validate_config());
+    p0.config_.use_index=true;p0.set_idx_subscribe();
+    assert((TIM3->DIER & TIM_DIER_CC4IE) && !p0.index_gpio_.subscribed);
+    p0.config_.set_use_index(false);assert(!(TIM3->DIER & TIM_DIER_CC4IE));
     p1.config_.use_index=true;p1.set_idx_subscribe();assert(p1.index_gpio_.subscribed);
     p1.config_.pwm_phase_calibrated=true;p1.set_idx_subscribe();assert(!p1.index_gpio_.subscribed);
     p1.config_.use_index=p1.config_.pwm_phase_calibrated=false;
-    p1.config_.pwm_gpio_pin=1; assert(!p0.validate_config() && !p1.validate_config()); p1.config_.pwm_gpio_pin=2;
-    p1.config_.use_index=true; assert(p0.validate_config()); // TIM5 does not consume EXTI15
+    p1.config_.pwm_gpio_pin=7; assert(!p0.validate_config() && !p1.validate_config()); p1.config_.pwm_gpio_pin=8;
+    p1.config_.use_index=true; assert(p0.validate_config()); // TIM2 does not consume EXTI15
     p1.config_.use_index=false;
-    p1.mode_=p1.config_.mode=E::MODE_SPI_ABS_AMS;p1.config_.abs_spi_cs_gpio_pin=7;
-    assert(p0.validate_config()); p1.config_.abs_spi_cs_gpio_pin=8; assert(p0.validate_config());
-    odrv.config_.enable_uart_a=true;assert(!p0.validate_config());odrv.config_.enable_uart_a=false;
-    for(int pin:{0,3,7,8}) {p0.config_.pwm_gpio_pin=pin;assert(!p0.validate_config());}
-    p0.config_.pwm_gpio_pin=1;
-    odrv.config_.pwm_mappings[0].endpoint=1;assert(!p0.validate_config());odrv.config_.pwm_mappings[0].endpoint=0;
+    p1.mode_=p1.config_.mode=E::MODE_SPI_ABS_AMS;p1.config_.abs_spi_cs_gpio_pin=7;p1.config_.cpr=16384;
+    assert(!p0.validate_config() && !p1.validate_config());
+    p1.config_.abs_spi_cs_gpio_pin=8; assert(p0.validate_config() && p1.validate_config());
+    odrv.config_.enable_uart_a=true;assert(p0.validate_config());odrv.config_.enable_uart_a=false;
+    for(int pin:{0,1,2,3,8}) {p0.config_.pwm_gpio_pin=pin;assert(!p0.validate_config());}
+    p0.config_.pwm_gpio_pin=7;
+    odrv.config_.pwm_mappings[0].endpoint=1;assert(p0.validate_config());odrv.config_.pwm_mappings[0].endpoint=0;
     p0.config_.cpr=16384;assert(!p0.validate_config());p0.config_.cpr=20480;
+    // Mechanical-period PWM (counts == cpr) is accepted even when cpr % pole_pairs != 0.
+    p0.config_.cpr=65536;p0.config_.pwm_counts_per_period=65536;p0.config_.pwm_direction=-1;
+    p0.config_.pwm_duty_min=16.0f/4119.0f;p0.config_.pwm_duty_max=4112.0f/4119.0f;p0.config_.pwm_count_offset=65528.0f;
+    assert(p0.validate_config());
+    p0.config_.pwm_phase_calibrated=p0.config_.pre_calibrated=true;p0.pwm_capture_active_=true;
+    assert(p0.validate_config());
+    // 1-LSB (16 counts) dither across the 0/360 deg wrap converges in 16 frames.
+    uint32_t mclk=84000;
+    for (int i=0;i<16;++i) {
+        int hi = (i & 1) ? 83837 : 326; // ~0.99806 and ~0.00388 duty around wrap
+        p0.pwm_capture_.edge(true,mclk,0);
+        p0.pwm_capture_.edge(false,mclk+hi,0);
+        p0.pwm_capture_.edge(true,mclk+84000,0);
+        mclk+=84000; tim5.CNT=mclk;
+        assert(p0.update_pwm_phase());
+    }
+    assert(p0.is_ready_ && p0.pwm_phase_initialized_);
+    // Reset p0 back to 20480 electrical-period setup for existing assertions below.
+    p0.pwm_startup_.reset();p0.is_ready_=p0.pwm_phase_initialized_=false;p0.pwm_have_valid_frame_=p0.pwm_valid_=false;
+    p0.pwm_frame_count_=0;p0.pwm_capture_.reset();
+    p0.config_.cpr=20480;p0.config_.pwm_counts_per_period=1024;p0.config_.pwm_direction=1;
+    p0.config_.pwm_duty_min=0.02f;p0.config_.pwm_duty_max=0.98f;p0.config_.pwm_count_offset=0.0f;
     p0.config_.pwm_phase_calibrated=p0.config_.pre_calibrated=true;p0.pwm_capture_active_=true;
     p1.mode_=p1.config_.mode=E::MODE_ABZP;p1.config_.cpr=20480;p1.pwm_capture_active_=true;
     p1.config_.pwm_phase_calibrated=p1.config_.pre_calibrated=true;

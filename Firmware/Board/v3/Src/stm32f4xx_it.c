@@ -236,7 +236,9 @@ void DMA1_Stream2_IRQHandler(void)
 {
   /* USER CODE BEGIN DMA1_Stream2_IRQn 0 */
   COUNT_IRQ(DMA1_Stream2_IRQn);
+#if !BOARD_V11
   if (encoder_pwm_dma_irq(0)) return;
+#endif
   /* USER CODE END DMA1_Stream2_IRQn 0 */
   HAL_DMA_IRQHandler(&hdma_uart4_rx);
   /* USER CODE BEGIN DMA1_Stream2_IRQn 1 */
@@ -251,7 +253,9 @@ void DMA1_Stream4_IRQHandler(void)
 {
   /* USER CODE BEGIN DMA1_Stream4_IRQn 0 */
   COUNT_IRQ(DMA1_Stream4_IRQn);
+#if !BOARD_V11
   if (encoder_pwm_dma_irq(1)) return;
+#endif
   /* USER CODE END DMA1_Stream4_IRQn 0 */
   HAL_DMA_IRQHandler(&hdma_uart4_tx);
   /* USER CODE BEGIN DMA1_Stream4_IRQn 1 */
@@ -266,6 +270,9 @@ void DMA1_Stream5_IRQHandler(void)
 {
   /* USER CODE BEGIN DMA1_Stream5_IRQn 0 */
   COUNT_IRQ(DMA1_Stream5_IRQn);
+#if BOARD_V11
+  if (encoder_pwm_dma_irq(0)) return;
+#endif
   /* USER CODE END DMA1_Stream5_IRQn 0 */
   HAL_DMA_IRQHandler(&hdma_usart2_rx);
   /* USER CODE BEGIN DMA1_Stream5_IRQn 1 */
@@ -280,6 +287,9 @@ void DMA1_Stream6_IRQHandler(void)
 {
   /* USER CODE BEGIN DMA1_Stream6_IRQn 0 */
   COUNT_IRQ(DMA1_Stream6_IRQn);
+#if BOARD_V11
+  if (encoder_pwm_dma_irq(1)) return;
+#endif
   /* USER CODE END DMA1_Stream6_IRQn 0 */
   HAL_DMA_IRQHandler(&hdma_usart2_tx);
   /* USER CODE BEGIN DMA1_Stream6_IRQn 1 */

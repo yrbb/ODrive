@@ -1,5 +1,7 @@
 # 编码器复核问题修复
 
+本文记录 GPIO1/2 捕获版本。v1.1 的最新接线与迁移见 [ABZP 配置说明](abzp.md)。
+
 本次针对六项复核问题及 ABZP 双边沿 EXTI 风险，保留 Hall、ABZ、双轴 Hall+AB、ABZP、SINCOS 和已有 SPI 编码器模式。
 
 - CUI 支持 CPR=4096/16384；12 位数据右移两位，校验仍覆盖完整帧。AEAT 只接受4096，AMS/RLS/MA732 接受16384。CUI 使用 SPI3 32 分频（1.3125 MHz），满足 [AMT23 手册](https://www.sameskydevices.com/product/resource/amt23.pdf) 的串行速率范围。

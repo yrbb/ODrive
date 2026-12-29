@@ -8,16 +8,18 @@ AB 提供运行时位置/速度，Z 用于首次建立可重复的标定参考�
 
 | 轴 | AB | Z（标定） | 默认 P |
 | --- | --- | --- | --- |
-| M0 | PB4 / PB5，TIM3 | PC9 | GPIO1 / PA0，TIM5 CH1 |
-| M1 | PB6 / PB7，TIM4 | PC15 | GPIO2 / PA1，TIM5 CH2 |
+| M0 | PB4 / PB5，TIM3 | PC9 | CS1，GPIO7 / PA15，TIM2 CH1 |
+| M1 | PB6 / PB7，TIM4 | PC15 | CS2，GPIO8 / PB3，TIM2 CH2 |
 
-P 仅接受 GPIO1/PA0 或 GPIO2/PA1，两轴不能选同一输入。GPIO7/PA15、GPIO8/PB3 保留给 SPI CS，不再接受作为 P。TIM2 刹车 PWM 保留。P 改接需要实际更改连线；不能只修改配置。
+v1.1 按上表固定 P 引脚。每个 CS 可用作 PWM 输入或 SPI 片选，配置校验拒绝同时占用。同一块板上一轴用 ABZP 时，另一轴仍可用自己的 CS 做 SPI 编码器。STEP/DIR、限位、机械制动和错误输出也不能占用正在用作 P 的 GPIO。
 
-启动时只要任一轴选择 ABZP，就关闭 UART A（UART4），将 GPIO1/2 原有 UART_A 模式转为数字下拉输入配置。P 在编码器 setup 时切到 TIM5 AF2。主机通信请使用 USB 或 CAN。其他功能若占用选中的 P 引脚（STEP/DIR、限位、机械制动、错误输出、模拟输入或普通 PWM 映射），配置校验会拒绝启动。切换回其他模式后若需 UART A，必须显式恢复配置并保存重启。
+v1.1 使用 TIM2 AF1 的 CH1/CH2 捕获双边沿。TIM2 CH3/CH4 继续输出刹车 PWM，周期和计数方式保持原设定。TIM2 捕获触发 DMA1 Stream5/6 Channel3，读取自由运行的 TIM5 计数作为时间戳。AB 计数在 DMA 完成中断中读取，所以与时间戳之间存在中断延迟。UART A（UART4）可继续使用。P 不占 EXTI，M1 的 Z（PC15）可与 M0 的 P（PA15）同时使用。
 
-TIM5 使用自由运行的 32 位、84 MHz 计数器；双边沿由 CCR1/CCR2 硬件时间戳捕获。TIM5 CH1/CH2 请求 DMA1 Stream2/4 Channel6，将对应轴 TIM3/TIM4 的 AB CNT 搬到 SRAM。DMA 与 UART4 共享资源，因此 UART A 不能同时使用。P 不再占 EXTI，两轴 Z 搜索没有原先 PA15/PC15 的 EXTI 冲突，可分别完成标定。
+旧板构建仍用 GPIO1/PA0 和 GPIO2/PA1，TIM5 CH1/CH2 记录边沿，DMA1 Stream2/4 Channel6 读取 AB 计数。旧板任一轴使用 ABZP 时，固件关闭 UART A（UART4）。
 
-DMA 完成后检查 CCxOF、CCxIF，以及读取 CCR/计数/电平期间出现的新捕获；捕获覆盖、配对不一致或跨越 AB 重置的事件使该帧无效，重新收集启动样本。DMA 错误关闭该轴捕获并报 PWM_CONFIG。DMA 总线仲裁仍有延迟，不能把 AB CNT 的 DMA 读取说成与 CCR 完全同时；其差值不再包含 CPU 中断排队时间。实际误差和过载丢帧率需在板上测量。
+DMA 完成后检查 CCxOF、CCxIF，以及读取捕获和电平期间出现的新边沿。捕获覆盖、配对不一致或跨越 AB 重置的事件使该帧无效。DMA 错误关闭该轴捕获并报 PWM_CONFIG。实际时间戳和 AB 配对误差需在板上测量。
+
+v1.1 的 M0 Z（PC9）通过 TIM3 CH4/CH3 捕获同一信号的上升沿和下降沿。输入经过硬件滤波，固件要求边沿成对，且中断时间戳之差至少为 10 µs，才将上升沿锁存的 AB 计数用作索引。主动搜 Z 在开环达到目标速度后开始接收脉冲。重复性验证应使用同一搜索方向，并使传感器在该速度下的 Z 高电平宽于 10 µs。M1 的 PC15 继续用 EXTI。
 
 资源依据：[STM32 RM0090](https://www.st.com/resource/en/reference_manual/dm00031020-stm32f405-407-415-417-437-455-469-application-note-stmicroelectronics.pdf)，DMA1 请求映射与 TIM2～TIM5 输入捕获/状态寄存器章节。
 
@@ -43,13 +45,15 @@ DMA 完成后检查 CCxOF、CCxIF，以及读取 CCR/计数/电平期间出现�
 
 运行中不持续用 P 修正 AB 位置；P 保持有效性监测。已完成 PWM 初始化后，若有效帧超过 20 ms 未更新且电机正在使能，撤销就绪并报 `PWM_SIGNAL_LOST`、停止电机。静止时恢复有效 P 可重新建立参考；配置冲突、无效映射报 `PWM_CONFIG`。PWM 帧按开头触发的 DMA AB 计数配对；AB/Z 计数重置时丢弃跨越重置的旧帧，避免混入不同参考的样本。
 
-诊断包括 `pwm_valid`、`pwm_phase_initialized`、`pwm_period`、`pwm_duty`、`pwm_invalid_frames`，以及返回同一 PWM 帧/AB 计数的 `get_pwm_sample()`。Z 完成标定后无需每次上电搜索。
+诊断包括 `pwm_valid`、`pwm_phase_initialized`、`pwm_period`、`pwm_duty` 和 `pwm_invalid_frames`。`get_pwm_sample()` 返回占空比与配对的 AB 计数，`get_pwm_measurement()` 返回同一帧的原始周期、高电平计数及 AB 计数。电周期 P 完成标定后，上电可直接建立相位。
+
+机械角 P 可以先做只读采样。M0/M1 在 ABZ 与 ABZP 之间切换时，若已有预标定、启用了 Z 和 Z 偏移且方向有效，固件保留该 AB/Z 参考并清除 P 标定标记。若 CPR 不能整除极对数，可将 `pwm_counts_per_period` 设为 CPR，重启后读取原始帧。当前换相校验仍只接受电周期 P。
 
 双轴 ABZP 新增约 `2 × PWM频率 × 2轴` 个 DMA 完成中断，即 2000～8000 次/秒；AB 计数仍由 TIM3/TIM4 完成，控制周期仍为 125 µs。与 Hall+AB 不同，ABZP 不用 Hall 边沿持续纠偏；两者不能混同为同一种编码器。实际 CPU 峰值和中断抖动仍需实板测量。
 
 ## 配置版本与验证边界
 
-统一 NVM 版本为 **7**。此前版本 6 的布局变化已对所有构建生效，旧板 `v3.6-56V` 同样受影响，不仅限 v1.1。此次升级到 7 还强制淘汰基于 EXTI 软件时间戳建立的旧 P 标定。版本不符时固件拒绝加载旧配置并使用 RAM 默认值；不是启动时立刻擦除 Flash。保存新配置才会覆盖旧内容。
+NVM 继续使用版本 **7**。v1.1 读到旧的 GPIO1/2 P 配置时，在 RAM 迁移到对应轴的 CS 引脚，保留 AB/Z 偏移。若旧 P 已标定，清除 P 标定标记并恢复 Z 搜索。重新接线和完成 P 标定后保存。原来已保存为关闭的 UART A 需要手动恢复。
 
 刷写前导出参数；新板和旧板都要按实际接线重新配置、标定。不要直接恢复旧 pre_calibrated、pwm_phase_calibrated 或旧 PWM 映射；禁止自动恢复运动启动设置。现有 Hall、ABZ、Hall+AB、SINCOS 和各 SPI 模式保留。
 

@@ -114,6 +114,12 @@ public:
     // It is for exclusive use by the safety_critical_... functions.
     bool is_armed_ = false;
     uint8_t armed_state_ = 0;
+    static constexpr uint16_t kZeroCalibSettleFrames = 32;   // 4 ms at 8 kHz after MOE=1
+    static constexpr uint16_t kZeroCalibSampleFrames = 256;  // 32 ms averaging window at 8 kHz
+    uint16_t zero_calib_cnt_ = 0;
+    bool zero_calib_pwm_hold_ = false;
+    Iph_ABC_t active_dc_calib_ = {0.0f, 0.0f, 0.0f};         // Armed Vector0 - Idle DC_calib offset at 50% PWM
+    Iph_ABC_t zero_calib_accum_v0_ = {0.0f, 0.0f, 0.0f};
     bool is_calibrated_ = false; // Set in apply_config()
     std::optional<Iph_ABC_t> current_meas_;
     Iph_ABC_t DC_calib_ = {0.0f, 0.0f, 0.0f};

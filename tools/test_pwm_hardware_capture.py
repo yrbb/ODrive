@@ -5,10 +5,53 @@ from test_encoder_review_regressions import compile_run
 
 
 class PwmHardwareCaptureTests(unittest.TestCase):
+    def test_v11_migrates_p_pin_and_invalidates_saved_pwm_reference(self):
+        source = (ROOT / 'Firmware/MotorControl/main.cpp').read_text()
+        start = source.index('    // Migrate the saved P pin')
+        migration = source[start:source.index('#else', start)]
+        compile_run(r'''
+#include <cassert>
+#include <cstddef>
+using std::size_t;
+constexpr size_t AXIS_COUNT=2;
+struct Encoder {
+    enum {MODE_ABZP=4};
+    struct {
+        unsigned pwm_gpio_pin=1;
+        int mode=MODE_ABZP;
+        bool pwm_phase_calibrated=true,use_index=false,pre_calibrated=true;
+        int phase_offset=512;
+    } config_;
+} encoders[AXIS_COUNT];
+void migrate(){
+'''+migration+r'''
+}
+int main(){
+    auto& a=encoders[0].config_;
+    auto& b=encoders[1].config_;
+    b.pwm_gpio_pin=2;
+    b.mode=3;
+    migrate();
+    assert(a.pwm_gpio_pin==7 && !a.pwm_phase_calibrated && a.use_index);
+    assert(a.pre_calibrated && a.phase_offset==512);
+    assert(b.pwm_gpio_pin==8 && b.mode==3 && !b.use_index && b.pre_calibrated);
+    a.pwm_phase_calibrated=true;
+    a.use_index=false;
+    migrate();
+    assert(a.pwm_phase_calibrated && !a.use_index);
+}
+''')
+
     def test_timestamps_overcapture_and_pairing_races(self):
         source = (ROOT / 'Firmware/MotorControl/encoder.cpp').read_text()
-        operation = method(source, 'void Encoder::pwm_edge()')
-        compile_run(r'''
+        operation = (method(source, 'static uint32_t pwm_take_dma_flags(unsigned channel)') +
+                     '\n' + method(source, 'void Encoder::pwm_edge()'))
+        for board_v11 in (0, 1):
+            with self.subTest(board_v11=board_v11):
+                self.check_capture(operation, board_v11)
+
+    def check_capture(self, operation, board_v11):
+        compile_run(f'#define BOARD_V11 {board_v11}\n' + r'''
 #include <cassert>
 #include <cstdint>
 #include <functional>
@@ -23,28 +66,50 @@ struct Ccr {unsigned channel;uint32_t value=0;operator uint32_t() {
 struct Status {operator uint32_t(){return status;} void operator=(uint32_t mask){status &= mask;}};
 struct Counter {operator uint32_t(){fire(on_cnt);return 0;}};
 struct {Status SR;Ccr CCR1{0},CCR2{1};Counter CNT;} tim;
-auto* TIM5=&tim;
+struct {decltype(tim)* Instance=&tim;} pwm_capture_timer;
 struct {uint32_t HISR=0,LISR=0,HIFCR=0,LIFCR=0;} dma;
 auto* DMA1=&dma;
+#if BOARD_V11
+volatile uint32_t pwm_timestamps[2]={};
+struct AbTimer {unsigned CNT=0;};
+struct AbHandle {AbTimer* Instance;};
+#else
 volatile uint32_t pwm_counts[2]={};
+#endif
 struct Gpio {bool level=false;bool read(){fire(on_gpio);return level;}};
 struct Encoder {
     enum {ERROR_PWM_CONFIG=4096};
     int pwm_capture_channel_=0, mode_=4,error_=0;struct {int mode=4;}config_;
     bool pwm_capture_active_=true,mode_changed_=false,pwm_discard_pending_=false;
     Gpio pwm_gpio_;pwm_phase::Capture pwm_capture_;
+#if BOARD_V11
+    AbTimer ab_timer;AbHandle ab_handle{&ab_timer};AbHandle* timer_=&ab_handle;
+#endif
     void pwm_edge();void pwm_stop(){pwm_capture_active_=false;}
     void set_error(int e){error_=e;}
 };
 '''+operation+r'''
 int main() {
     Encoder e[2];e[1].pwm_capture_channel_=1;
+    auto dma_flags=[](int ch,uint32_t flags) {
+#if BOARD_V11
+        dma.HISR=flags<<(ch?16:6);
+#else
+        if(ch)dma.HISR=flags;else dma.LISR=flags<<16;
+#endif
+    };
     auto edge=[&](int ch,bool high,uint32_t stamp,uint16_t count,bool lost=false){
         status |= TIM_SR_CC1IF<<ch;
         if(lost)status|=TIM_SR_CC1OF<<ch;
+#if BOARD_V11
+        (ch?tim.CCR2:tim.CCR1).value=17; // Brake counter is not the timestamp.
+        pwm_timestamps[ch]=stamp;e[ch].ab_timer.CNT=count;
+#else
         (ch?tim.CCR2:tim.CCR1).value=stamp;
-        pwm_counts[ch]=count;e[ch].pwm_gpio_.level=high;
-        if(ch)dma.HISR=0x20;else dma.LISR=0x20<<16;
+        pwm_counts[ch]=count;
+#endif
+        e[ch].pwm_gpio_.level=high;
+        dma_flags(ch,0x20);
         e[ch].pwm_edge();
     };
     // 2 kHz, 2% and 98%; ISR service time never enters the timestamp calculation.
@@ -64,7 +129,7 @@ int main() {
     // A new edge while reading CCR or GPIO invalidates the timestamp/count/level tuple.
     on_ccr=[] {status|=TIM_SR_CC1OF;};edge(0,false,184840,16);
     assert(!pwm_phase::valid_frame(e[0].pwm_capture_.snapshot(),84000000));
-    on_gpio=[] {status|=TIM_SR_CC1IF;pwm_counts[0]=999;};edge(0,true,226000,17);
+    on_gpio=[] {status|=TIM_SR_CC1IF;};edge(0,true,226000,17);
     assert(!pwm_phase::valid_frame(e[0].pwm_capture_.snapshot(),84000000));
     on_cnt=[] {status|=TIM_SR_CC1IF;};edge(0,false,226840,18);
     assert(!pwm_phase::valid_frame(e[0].pwm_capture_.snapshot(),84000000));
@@ -76,10 +141,15 @@ int main() {
     edge(0,false,310840,22);edge(0,true,352000,23);
     assert(pwm_phase::valid_frame(e[0].pwm_capture_.snapshot(),84000000));
     for(unsigned error:{1u,4u,8u}){
-        e[0].pwm_capture_active_=true;e[0].error_=0;dma.LISR=error<<16;e[0].pwm_edge();
+        e[0].pwm_capture_active_=true;e[0].error_=0;dma_flags(0,error);e[0].pwm_edge();
         assert(!e[0].pwm_capture_active_ && e[0].error_==4096);
     }
     assert(e[1].pwm_capture_active_ && e[1].error_==0);
+#if BOARD_V11
+    assert(dma.HIFCR==(0x3d<<6));
+    dma_flags(1,4);e[1].pwm_edge();
+    assert(!e[1].pwm_capture_active_ && e[1].error_==4096 && dma.HIFCR==(0x3d<<16));
+#endif
 }
 ''')
 

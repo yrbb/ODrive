@@ -108,7 +108,11 @@ def calibrate(serial, output, speed=0.05, duration=3.0, current=2.0, axis=0):
     power()
     a, e = getattr(d, axis_name), getattr(d, axis_name).encoder
     assert not e.reboot_required, "Save configuration and reboot before calibration"
-    assert not d.config.enable_uart_a and e.config.pwm_gpio_pin in (1, 2)
+    pin = e.config.pwm_gpio_pin
+    if pin in (1, 2):
+        assert not d.config.enable_uart_a
+    else:
+        assert pin == 7 + axis
     assert e.config.mode == mode and e.config.use_index and e.config.use_index_offset
     assert a.motor.config.pre_calibrated and e.config.pre_calibrated
     assert a.motor.config.pole_pairs > 0 and e.config.cpr % a.motor.config.pole_pairs == 0

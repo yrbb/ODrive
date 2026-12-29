@@ -53,7 +53,7 @@ struct Gpio {void unsubscribe(void(*)(void*),void*){}};
 struct Encoder {
  enum {MODE_INCREMENTAL=0,MODE_HALL_AB=3,MODE_ABZP=4};
  int mode_=0; bool index_pending_=false,index_found_=false,is_ready_=false;
- uint16_t index_count_=0; Timer* timer_; Axis* axis_; Gpio index_gpio_;
+ uint16_t index_count_=0; int32_t index_capture_ab_=0; Timer* timer_; Axis* axis_; Gpio index_gpio_;
  int32_t shadow_count_=0,count_in_cpr_=0; int16_t tim_cnt_sample_=0;
  float pos_estimate_counts_=0,pos_cpr_counts_=0;
  struct {bool use_index=true,use_index_offset=true,pre_calibrated=true;
@@ -63,6 +63,7 @@ struct Encoder {
  bool pwm_have_valid_frame_=false,pwm_valid_=false,pwm_phase_initialized_=false,pwm_discard_pending_=false;
  bool config_matches_mode(){return true;}
  void enc_index_cb();void apply_index_event();void set_linear_count(int32_t);void reset_count_state(int32_t);
+ void stop_idx_capture(){index_gpio_.unsubscribe(enc_index_cb_wrapper,this);}
  void set_circular_count(int32_t,bool); bool interrupted_update();
 };
 '''

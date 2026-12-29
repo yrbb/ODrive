@@ -19,7 +19,7 @@ struct Frame {
     uint32_t period = 0;
     uint32_t high = 0;
     uint32_t timestamp = 0; // Beginning of the encoded PWM frame, not its end.
-    uint16_t count = 0;    // AB counter sampled by the capture DMA request.
+    uint16_t count = 0;    // AB counter paired with the beginning of the frame.
     uint32_t sequence = 0;
 };
 
@@ -78,8 +78,9 @@ struct Mapping {
     float offset = 0.0f; // Count relative to the saved AB calibration reference.
 
     bool valid(int32_t cpr, int32_t pole_pairs) const {
-        return counts > 0 && cpr > 0 && pole_pairs > 0 &&
-               cpr % pole_pairs == 0 && counts == cpr / pole_pairs &&
+        const bool valid_period = (counts == cpr) ||
+                                  (cpr % pole_pairs == 0 && counts == cpr / pole_pairs);
+        return counts > 0 && cpr > 0 && pole_pairs > 0 && valid_period &&
                (direction == -1 || direction == 1) &&
                std::isfinite(duty_min) && std::isfinite(duty_max) &&
                duty_min >= 0.0f && duty_max <= 1.0f &&
@@ -116,7 +117,7 @@ class Startup {
 public:
     void reset() { samples_ = 0; }
 
-    bool feed(float phase_count, int32_t capture_count, int32_t period) {
+    bool feed(float phase_count, int32_t capture_count, int32_t period, float max_error = 12.0f) {
         float anchor = difference(phase_count - static_cast<float>(capture_count % period),
                                   static_cast<float>(period));
         if (!samples_) {
@@ -124,7 +125,7 @@ public:
             samples_ = 1;
         } else {
             float error = difference(anchor - anchor_, static_cast<float>(period));
-            if (std::abs(error) > 12.0f) {
+            if (std::abs(error) > max_error) {
                 reset();
                 return false;
             }

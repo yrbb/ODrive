@@ -16,9 +16,37 @@ static void enc_index_cb_wrapper(void* ctx) {
     reinterpret_cast<Encoder*>(ctx)->enc_index_cb();
 }
 
-// TIM5 CH1/CH2 requests DMA1 streams 2/4, channel 6 (shared with UART4).
-static Encoder* pwm_owners[2] = {};
+// v1.1 uses TIM2 CH1/CH2 on the CS pins. TIM2 is center-aligned for the
+// brake PWM, so its capture requests sample the free-running TIM5 clock.
+#if BOARD_V11
+static TIM_HandleTypeDef& pwm_capture_timer = htim2;
+static const uint32_t pwm_capture_af = GPIO_AF1_TIM2;
+static const uint32_t pwm_dma_channel = DMA_CHANNEL_3;
+static DMA_Stream_TypeDef* const pwm_dma_streams[] = {DMA1_Stream5, DMA1_Stream6};
+static const IRQn_Type pwm_dma_irqs[] = {DMA1_Stream5_IRQn, DMA1_Stream6_IRQn};
+static volatile uint32_t pwm_timestamps[2] = {};
+#else
+// Legacy boards keep TIM5 CH1/CH2 and capture the AB count via UART4's DMA streams.
+static TIM_HandleTypeDef& pwm_capture_timer = htim5;
+static const uint32_t pwm_capture_af = GPIO_AF2_TIM5;
+static const uint32_t pwm_dma_channel = DMA_CHANNEL_6;
+static DMA_Stream_TypeDef* const pwm_dma_streams[] = {DMA1_Stream2, DMA1_Stream4};
+static const IRQn_Type pwm_dma_irqs[] = {DMA1_Stream2_IRQn, DMA1_Stream4_IRQn};
 static volatile uint32_t pwm_counts[2] = {};
+#endif
+static Encoder* pwm_owners[2] = {};
+
+static uint32_t pwm_take_dma_flags(unsigned channel) {
+#if BOARD_V11
+    unsigned shift = channel ? 16 : 6;
+    uint32_t flags = DMA1->HISR >> shift;
+    DMA1->HIFCR = 0x3d << shift;
+#else
+    uint32_t flags = channel ? DMA1->HISR : (DMA1->LISR >> 16);
+    if (channel) DMA1->HIFCR = 0x3d; else DMA1->LIFCR = 0x3d << 16;
+#endif
+    return flags;
+}
 
 extern "C" bool encoder_pwm_dma_irq(unsigned channel) {
     if (channel >= 2 || !pwm_owners[channel]) return false;
@@ -50,26 +78,34 @@ void Encoder::Config_t::set_mode(Mode value) {
             parent->set_error(ERROR_UNSUPPORTED_ENCODER_MODE);
             return;
         }
+        // The incremental and ABZP modes use the same AB counter and Z reference.
+        const bool preserve_index_reference = parent->config_matches_mode() &&
+                ((mode == MODE_INCREMENTAL && value == MODE_ABZP) ||
+                 (mode == MODE_ABZP && value == MODE_INCREMENTAL)) &&
+                pre_calibrated && use_index && use_index_offset &&
+                (direction == 1 || direction == -1);
         mode = value;
-        pre_calibrated = false;
+        pre_calibrated = preserve_index_reference;
         hall_polarity_calibrated = false;
         hall_ab_calibration = {};
         pwm_phase_calibrated = false;
         parent->pwm_phase_initialized_ = false;
         parent->pwm_capture_active_ = false;
         parent->pwm_stop();
-        direction = 0;
-        phase_offset = 0;
-        phase_offset_float = 0.0f;
+        if (!preserve_index_reference) {
+            direction = 0;
+            phase_offset = 0;
+            phase_offset_float = 0.0f;
+            use_index = false;
+        }
         hall_edge_phcnt = hall_edge_defaults;
-        use_index = false;
         parent->is_ready_ = false;
         parent->index_found_ = false;
         parent->index_pending_ = false;
         parent->hall_ab_offset_valid_ = false;
         parent->hall_ab_tracker_ = {};
         parent->mode_changed_ = true;
-        parent->index_gpio_.unsubscribe(enc_index_cb_wrapper, parent);
+        parent->stop_idx_capture();
     }
 }
 
@@ -138,13 +174,18 @@ bool Encoder::validate_pwm_config() {
     auto pin = config_.pwm_gpio_pin;
     if (pin >= GPIO_COUNT || !get_gpio(pin) || config_.cpr <= 0 ||
             axis_->motor_.config_.pole_pairs <= 0 ||
-            config_.cpr % axis_->motor_.config_.pole_pairs != 0) return false;
-    if (pin != 1 && pin != 2) return false;
+            (config_.cpr % axis_->motor_.config_.pole_pairs != 0 &&
+             config_.pwm_counts_per_period != config_.cpr)) return false;
 #if HW_VERSION_MAJOR != 3 || HW_VERSION_MINOR < 3
     return false;
 #endif
+#if BOARD_V11
+    if (pin != 7u + axis_->axis_num_) return false;
+#else
+    if (pin != 1 && pin != 2) return false;
     if (fibre::is_endpoint_ref_valid(odrv.config_.pwm_mappings[pin - 1].endpoint)) return false;
-    if (odrv.config_.enable_uart_a && (pin == 1 || pin == 2)) return false;
+    if (odrv.config_.enable_uart_a) return false;
+#endif
     auto gpio_mode = odrv.config_.gpio_modes[pin];
     if (gpio_mode != ODrive::GPIO_MODE_DIGITAL && gpio_mode != ODrive::GPIO_MODE_DIGITAL_PULL_UP &&
             gpio_mode != ODrive::GPIO_MODE_DIGITAL_PULL_DOWN) return false;
@@ -275,6 +316,18 @@ void Encoder::setup() {
         hall_ab_tracker_.prepare(config_.hall_ab_calibration);
     if (mode_ == MODE_INCREMENTAL || mode_ == MODE_HALL_AB || mode_ == MODE_ABZP)
         HAL_TIM_Encoder_Start(timer_, TIM_CHANNEL_ALL);
+#if BOARD_V11
+    if (axis_->axis_num_ == 0 && (mode_ == MODE_INCREMENTAL || mode_ == MODE_ABZP)) {
+        GPIO_InitTypeDef gpio{};
+        gpio.Pin = index_gpio_.pin_mask_;
+        gpio.Mode = GPIO_MODE_AF_PP;
+        gpio.Pull = GPIO_PULLDOWN;
+        gpio.Alternate = GPIO_AF2_TIM3;
+        HAL_GPIO_Init(index_gpio_.port_, &gpio);
+        HAL_NVIC_SetPriority(TIM3_IRQn, 1, 0);
+        HAL_NVIC_EnableIRQ(TIM3_IRQn);
+    }
+#endif
     set_idx_subscribe();
     if (mode_ == MODE_ABZP) pwm_setup();
 
@@ -344,17 +397,76 @@ void Encoder::enc_index_cb() {
     if (config_matches_mode() && (mode_ == MODE_INCREMENTAL || mode_ == MODE_ABZP) && config_.use_index) {
         // Only publish the edge here: resetting counters can interrupt update().
         index_count_ = static_cast<uint16_t>(timer_->Instance->CNT);
+        index_capture_ab_ = static_cast<int32_t>(static_cast<uint32_t>(shadow_count_) +
+                hall_ab::delta16(index_count_, static_cast<uint16_t>(shadow_count_)));
         index_pending_ = true;
     }
-    index_gpio_.unsubscribe(enc_index_cb_wrapper, this);
+    stop_idx_capture();
 }
+
+#if BOARD_V11
+void Encoder::on_index_capture() {
+    const uint32_t cycles = DWT->CYCCNT;
+    const uint32_t status = TIM3->SR;
+    const uint32_t edges = status & (TIM_SR_CC3IF | TIM_SR_CC4IF);
+    const uint32_t overcapture = TIM_SR_CC3OF | TIM_SR_CC4OF;
+    if (!(TIM3->DIER & TIM_DIER_CC4IE)) return;
+    const uint16_t rise_count = (edges & TIM_SR_CC4IF) ? static_cast<uint16_t>(TIM3->CCR4) : 0;
+    if (edges & TIM_SR_CC3IF) (void)TIM3->CCR3;
+    if (((status | TIM3->SR) & overcapture) || edges == (TIM_SR_CC3IF | TIM_SR_CC4IF)) {
+        TIM3->SR = ~overcapture;
+        index_have_rise_ = false;
+        ++index_rejected_pulses_;
+        return;
+    }
+    if (edges == TIM_SR_CC4IF) {
+        index_rise_count_ = rise_count;
+        index_rise_ab_ = static_cast<int32_t>(static_cast<uint32_t>(shadow_count_) +
+                hall_ab::delta16(rise_count, static_cast<uint16_t>(shadow_count_)));
+        index_rise_cycles_ = cycles;
+        index_have_rise_ = true;
+    } else if (edges == TIM_SR_CC3IF && index_have_rise_) {
+        index_have_rise_ = false;
+        uint32_t width_cycles = cycles - index_rise_cycles_;
+        // Reject residual spikes after the hardware filter. Keep the rising AB
+        // count as the index; the falling edge only qualifies the pulse.
+        if (width_cycles < SystemCoreClock / 100000u) {
+            ++index_rejected_pulses_;
+            return;
+        }
+        if (config_matches_mode() && config_.use_index) {
+            index_count_ = index_rise_count_;
+            index_capture_ab_ = index_rise_ab_;
+            index_pulse_width_cycles_ = width_cycles;
+            index_pending_ = true;
+        }
+        stop_idx_capture();
+    }
+}
+
+extern "C" void TIM3_IRQHandler(void) {
+    COUNT_IRQ(TIM3_IRQn);
+    encoders[0].on_index_capture();
+}
+#endif
 
 void Encoder::apply_index_event() {
     CRITICAL_SECTION() {
         if (!index_pending_) return;
         index_pending_ = false;
         if (!config_.use_index || (mode_ != MODE_INCREMENTAL && mode_ != MODE_ABZP)) return;
+        int32_t relative_shadow = hall_ab::delta16(static_cast<uint16_t>(shadow_count_), index_count_);
         int32_t relative_sample = hall_ab::delta16(static_cast<uint16_t>(tim_cnt_sample_), index_count_);
+#if BOARD_V11
+        if (axis_->axis_num_ == 0) {
+            // CH4's rising edge can be more than half a counter wrap before
+            // validation when the sensor is configured for a wide Z pulse.
+            relative_shadow = static_cast<int32_t>(static_cast<uint32_t>(shadow_count_) -
+                                                    static_cast<uint32_t>(index_capture_ab_));
+            relative_sample = relative_shadow +
+                    hall_ab::delta16(static_cast<uint16_t>(tim_cnt_sample_), static_cast<uint16_t>(shadow_count_));
+        }
+#endif
         if (config_.use_index_offset) {
             set_circular_count(relative_sample, false);
             // Rebase the sampled count without discarding motion since sampling.
@@ -364,7 +476,7 @@ void Encoder::apply_index_event() {
                 static_cast<uint16_t>(shadow_count_) - old_sample);
         } else {
             // update() will still add this frame's AB delta when linear counting is preserved.
-            set_circular_count(hall_ab::delta16(static_cast<uint16_t>(shadow_count_), index_count_), false);
+            set_circular_count(relative_shadow, false);
         }
         if (config_.pre_calibrated) {
             is_ready_ = true;
@@ -381,18 +493,46 @@ void Encoder::apply_index_event() {
     }
 }
 
+void Encoder::stop_idx_capture() {
+#if BOARD_V11
+    if (axis_->axis_num_ == 0) {
+        CRITICAL_SECTION() {
+            TIM3->DIER &= ~(TIM_DIER_CC3IE | TIM_DIER_CC4IE);
+            TIM3->CCER &= ~(TIM_CCER_CC3E | TIM_CCER_CC4E);
+            TIM3->SR = ~(TIM_SR_CC3IF | TIM_SR_CC4IF | TIM_SR_CC3OF | TIM_SR_CC4OF);
+            index_have_rise_ = false;
+        }
+        return;
+    }
+#endif
+    index_gpio_.unsubscribe(enc_index_cb_wrapper, this);
+}
+
 void Encoder::set_idx_subscribe(bool override_enable) {
     if (mode_changed_ || config_.mode != mode_ || (mode_ != MODE_INCREMENTAL && mode_ != MODE_ABZP)) {
-        index_gpio_.unsubscribe(enc_index_cb_wrapper, this);
+        stop_idx_capture();
         return;
     }
     if (config_.use_index && (override_enable || !config_.find_idx_on_lockin_only) &&
             (mode_ != MODE_ABZP || !config_.pwm_phase_calibrated || override_enable)) {
+#if BOARD_V11
+        if (axis_->axis_num_ == 0) {
+            CRITICAL_SECTION() {
+                if (!(TIM3->DIER & TIM_DIER_CC4IE)) {
+                    TIM3->SR = ~(TIM_SR_CC3IF | TIM_SR_CC4IF | TIM_SR_CC3OF | TIM_SR_CC4OF);
+                    index_have_rise_ = false;
+                    TIM3->DIER |= TIM_DIER_CC3IE | TIM_DIER_CC4IE;
+                    TIM3->CCER |= TIM_CCER_CC3E | TIM_CCER_CC4E;
+                }
+            }
+            return;
+        }
+#endif
         if (!index_gpio_.subscribe(true, false, enc_index_cb_wrapper, this)) {
             odrv.misconfigured_ = true;
         }
     } else {
-        index_gpio_.unsubscribe(enc_index_cb_wrapper, this);
+        stop_idx_capture();
         index_pending_ = false;
     }
 }
@@ -447,7 +587,7 @@ void Encoder::reset_count_state(int32_t count) {
 
     if (mode_ == MODE_ABZP) {
         pwm_capture_.reset();
-    pwm_discard_pending_ = true;
+        pwm_discard_pending_ = true;
         pwm_frame_count_ = 0;
         pwm_have_valid_frame_ = pwm_valid_ = pwm_phase_initialized_ = false;
         pwm_startup_.reset();
@@ -480,10 +620,19 @@ bool Encoder::run_index_search() {
     CRITICAL_SECTION() {
         config_.use_index = true;
         index_found_ = index_pending_ = false;
+#if BOARD_V11
+        if (axis_->axis_num_ == 0) {
+            // Arm once lock-in reaches the commanded direction, after alignment.
+            stop_idx_capture();
+        } else
+#endif
         set_idx_subscribe(true);
     }
 
     bool success = axis_->run_lockin_spin(axis_->config_.calibration_lockin, false);
+#if BOARD_V11
+    if (axis_->axis_num_ == 0 && !success) stop_idx_capture();
+#endif
     return success;
 }
 
@@ -1110,7 +1259,11 @@ void Encoder::abs_spi_cs_pin_init(){
 void Encoder::pwm_setup() {
     if (mode_ != MODE_ABZP) return;
     if (!validate_pwm_config()) { set_error(ERROR_PWM_CONFIG); return; }
+#if BOARD_V11
+    unsigned channel = axis_->axis_num_;
+#else
     unsigned channel = config_.pwm_gpio_pin - 1;
+#endif
     if (pwm_owners[channel] && pwm_owners[channel] != this) {
         set_error(ERROR_PWM_CONFIG);
         return;
@@ -1120,57 +1273,63 @@ void Encoder::pwm_setup() {
     gpio.Pin = pwm_gpio_.pin_mask_;
     gpio.Mode = GPIO_MODE_AF_PP;
     gpio.Pull = GPIO_PULLDOWN;
-    gpio.Alternate = GPIO_AF2_TIM5;
+    gpio.Alternate = pwm_capture_af;
     HAL_GPIO_Init(pwm_gpio_.port_, &gpio);
     TIM_IC_InitTypeDef input{};
     input.ICPolarity = TIM_INPUTCHANNELPOLARITY_BOTHEDGE;
     input.ICSelection = TIM_ICSELECTION_DIRECTTI;
     input.ICPrescaler = TIM_ICPSC_DIV1;
-    if (HAL_TIM_IC_ConfigChannel(&htim5, &input, channel ? TIM_CHANNEL_2 : TIM_CHANNEL_1) != HAL_OK) {
+    if (HAL_TIM_IC_ConfigChannel(&pwm_capture_timer, &input, channel ? TIM_CHANNEL_2 : TIM_CHANNEL_1) != HAL_OK) {
         set_error(ERROR_PWM_CONFIG);
         return;
     }
-    auto* dma = channel ? DMA1_Stream4 : DMA1_Stream2;
+    auto* timer = pwm_capture_timer.Instance;
+    auto* dma = pwm_dma_streams[channel];
     dma->CR = 0;
     while (dma->CR & DMA_SxCR_EN) {}
+#if BOARD_V11
+    dma->PAR = reinterpret_cast<uint32_t>(&TIM5->CNT);
+    dma->M0AR = reinterpret_cast<uint32_t>(&pwm_timestamps[channel]);
+#else
     // The timer timestamps the edge; its DMA request snapshots the AB counter.
     dma->PAR = reinterpret_cast<uint32_t>(&timer_->Instance->CNT);
     dma->M0AR = reinterpret_cast<uint32_t>(&pwm_counts[channel]);
+#endif
     dma->NDTR = 1;
     dma->FCR = DMA_SxFCR_FEIE;
-    dma->CR = DMA_CHANNEL_6 | DMA_PRIORITY_VERY_HIGH | DMA_PDATAALIGN_WORD |
+    dma->CR = pwm_dma_channel | DMA_PRIORITY_VERY_HIGH | DMA_PDATAALIGN_WORD |
               DMA_MDATAALIGN_WORD | DMA_SxCR_CIRC | DMA_SxCR_TCIE | DMA_SxCR_TEIE | DMA_SxCR_DMEIE;
-    if (channel) DMA1->HIFCR = 0x3d; else DMA1->LIFCR = 0x3d << 16;
-    TIM5->SR = ~((TIM_SR_CC1IF | TIM_SR_CC1OF) << channel);
+    pwm_take_dma_flags(channel);
+    timer->SR = ~((TIM_SR_CC1IF | TIM_SR_CC1OF) << channel);
     pwm_capture_channel_ = channel;
     pwm_owners[channel] = this;
     pwm_capture_active_ = true;
-    auto irq = channel ? DMA1_Stream4_IRQn : DMA1_Stream2_IRQn;
+    auto irq = pwm_dma_irqs[channel];
     HAL_NVIC_SetPriority(irq, 1, 0);
     HAL_NVIC_ClearPendingIRQ(irq);
     HAL_NVIC_EnableIRQ(irq);
     dma->CR |= DMA_SxCR_EN;
-    TIM5->DIER |= TIM_DIER_CC1DE << channel;
-    TIM5->CCER |= TIM_CCER_CC1E << (4 * channel);
+    timer->DIER |= TIM_DIER_CC1DE << channel;
     TIM5->CR1 |= TIM_CR1_CEN;
+    timer->CCER |= TIM_CCER_CC1E << (4 * channel);
 }
 
 void Encoder::pwm_stop() {
     if (pwm_capture_channel_ < 0) return;
     unsigned channel = pwm_capture_channel_;
-    TIM5->CCER &= ~(TIM_CCER_CC1E << (4 * channel));
-    TIM5->DIER &= ~(TIM_DIER_CC1DE << channel);
-    auto* dma = channel ? DMA1_Stream4 : DMA1_Stream2;
+    auto* timer = pwm_capture_timer.Instance;
+    timer->CCER &= ~(TIM_CCER_CC1E << (4 * channel));
+    timer->DIER &= ~(TIM_DIER_CC1DE << channel);
+    auto* dma = pwm_dma_streams[channel];
     dma->CR &= ~DMA_SxCR_EN;
     while (dma->CR & DMA_SxCR_EN) {}
-    if (channel) DMA1->HIFCR = 0x3d; else DMA1->LIFCR = 0x3d << 16;
+    pwm_take_dma_flags(channel);
     pwm_capture_active_ = false;
 }
 
 void Encoder::pwm_edge() {
     unsigned channel = pwm_capture_channel_;
-    uint32_t flags = channel ? DMA1->HISR : (DMA1->LISR >> 16);
-    if (channel) DMA1->HIFCR = 0x3d; else DMA1->LIFCR = 0x3d << 16;
+    uint32_t flags = pwm_take_dma_flags(channel);
     if (!pwm_capture_active_ || mode_changed_ || config_.mode != mode_) return;
     if (flags & 0x0d) { // DMA FIFO/direct-mode/transfer error: no usable count pairing.
         pwm_stop();
@@ -1178,17 +1337,25 @@ void Encoder::pwm_edge() {
         return;
     }
     if (!(flags & 0x20)) return;
-    uint32_t before = TIM5->SR;
-    uint32_t timestamp = channel ? TIM5->CCR2 : TIM5->CCR1; // clears CCxIF
+    auto* timer = pwm_capture_timer.Instance;
+    uint32_t before = timer->SR;
+    uint32_t capture = channel ? timer->CCR2 : timer->CCR1; // clears CCxIF
+#if BOARD_V11
+    (void)capture;
+    uint32_t timestamp = pwm_timestamps[channel];
+    uint16_t count = timer_->Instance->CNT;
+#else
+    uint32_t timestamp = capture;
     uint16_t count = pwm_counts[channel];
+#endif
     bool high = pwm_gpio_.read();
     // Allow the unfiltered timer input synchronizer to settle after the GPIO read.
-    (void)TIM5->CNT;
-    uint32_t after = TIM5->SR;
+    (void)timer->CNT;
+    uint32_t after = timer->SR;
     if (pwm_discard_pending_ || !(before & (TIM_SR_CC1IF << channel)) ||
             ((before | after) & (TIM_SR_CC1OF << channel)) ||
             (after & (TIM_SR_CC1IF << channel))) {
-        TIM5->SR = ~(TIM_SR_CC1OF << channel);
+        timer->SR = ~(TIM_SR_CC1OF << channel);
         pwm_discard_pending_ = false;
         pwm_capture_.invalidate();
         return;
@@ -1197,6 +1364,12 @@ void Encoder::pwm_edge() {
 }
 
 std::tuple<uint32_t, float, int32_t, bool> Encoder::get_pwm_sample() {
+    auto [sequence, period, high, count, valid] = get_pwm_measurement();
+    float duty = valid ? static_cast<float>(high) / static_cast<float>(period) : 0.0f;
+    return {sequence, duty, count, valid};
+}
+
+std::tuple<uint32_t, uint32_t, uint32_t, int32_t, bool> Encoder::get_pwm_measurement() {
     pwm_phase::Frame frame;
     int32_t count;
     CRITICAL_SECTION() {
@@ -1206,8 +1379,7 @@ std::tuple<uint32_t, float, int32_t, bool> Encoder::get_pwm_sample() {
     bool valid = !mode_changed_ && config_.mode == mode_ && mode_ == MODE_ABZP && pwm_capture_active_ && pwm_have_valid_frame_ &&
             pwm_phase::valid_frame(frame, TIM_APB1_CLOCK_HZ) &&
             pwm_phase::fresh(TIM5->CNT, frame.timestamp, TIM_APB1_CLOCK_HZ / 50);
-    float duty = valid ? static_cast<float>(frame.high) / static_cast<float>(frame.period) : 0.0f;
-    return {frame.sequence, duty, count, valid};
+    return {frame.sequence, frame.period, frame.high, count, valid};
 }
 
 bool Encoder::update_pwm_phase() {
@@ -1251,9 +1423,13 @@ bool Encoder::update_pwm_phase() {
         } else {
             pwm_have_valid_frame_ = true;
             pwm_last_valid_timestamp_ = frame.timestamp;
+            // Allow up to 5 deg electrical (min 12 counts) so 12-bit mechanical PWM
+            // dithering by +/-1 LSB at 65536 CPR still converges cleanly at rest.
+            float startup_tol = std::max(12.0f,
+                static_cast<float>(config_.cpr) / (static_cast<float>(axis_->motor_.config_.pole_pairs) * 72.0f));
             if (config_.pwm_phase_calibrated && config_.pre_calibrated &&
                     !pwm_phase_initialized_ && !axis_->motor_.is_armed_ && error_ == ERROR_NONE &&
-                    pwm_startup_.feed(phase_count, pwm_capture_count_, mapping.counts)) {
+                    pwm_startup_.feed(phase_count, pwm_capture_count_, mapping.counts, startup_tol)) {
                 set_circular_count(pwm_startup_.circular_count(shadow_count_, config_.cpr), false);
                 pwm_phase_initialized_ = true;
                 is_ready_ = true;

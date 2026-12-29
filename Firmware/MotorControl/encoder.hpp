@@ -93,6 +93,10 @@ public:
     void enc_index_cb();
     void apply_index_event();
     void set_idx_subscribe(bool override_enable = false);
+    void stop_idx_capture();
+#if BOARD_V11
+    void on_index_capture();
+#endif
     void update_pll_gains();
     void check_pre_calibrated();
 
@@ -124,6 +128,7 @@ public:
     void pwm_stop();
     bool update_pwm_phase();
     std::tuple<uint32_t, float, int32_t, bool> get_pwm_sample() override;
+    std::tuple<uint32_t, uint32_t, uint32_t, int32_t, bool> get_pwm_measurement() override;
 
     TIM_HandleTypeDef* timer_;
     Stm32Gpio index_gpio_;
@@ -139,6 +144,15 @@ public:
     bool index_found_ = false;
     bool index_pending_ = false;
     uint16_t index_count_ = 0;
+    int32_t index_capture_ab_ = 0;
+    uint32_t index_pulse_width_cycles_ = 0;
+    uint32_t index_rejected_pulses_ = 0;
+#if BOARD_V11
+    bool index_have_rise_ = false;
+    uint16_t index_rise_count_ = 0;
+    int32_t index_rise_ab_ = 0;
+    uint32_t index_rise_cycles_ = 0;
+#endif
     bool is_ready_ = false;
     int32_t shadow_count_ = 0;
     int32_t count_in_cpr_ = 0;

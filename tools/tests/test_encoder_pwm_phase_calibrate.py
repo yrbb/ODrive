@@ -54,7 +54,7 @@ class CalibrationFlowTest(unittest.TestCase):
                 self.config = Config()
                 for k, v in dict(mode=4,cpr=20480,pre_calibrated=True,use_index=True,use_index_offset=True,
                     phase_offset=17+i,phase_offset_float=.25,direction=1,index_offset=0,
-                    pwm_gpio_pin=1+i,pwm_phase_calibrated=False,pwm_counts_per_period=1024,
+                    pwm_gpio_pin=7+i,pwm_phase_calibrated=False,pwm_counts_per_period=1024,
                     pwm_duty_min=.02,pwm_duty_max=.98,pwm_direction=1,pwm_count_offset=0).items():
                     setattr(self.config,k,v)
                 self.reboot_required=False;self.error=0;self.is_ready=False;self.index_found=False;self.pwm_phase_initialized=False
@@ -95,7 +95,7 @@ class CalibrationFlowTest(unittest.TestCase):
                 a.encoder.is_ready=a.encoder.pwm_phase_initialized=a.encoder.config.pwm_phase_calibrated
             if corrupt and len(saves)==1: axes[selected].encoder.config.phase_offset+=1
             return True
-        device.config.enable_uart_a=False
+        device.config.enable_uart_a=True
         device.save_configuration=save
         package=types.ModuleType('odrive');package.enums=N(ENCODER_MODE_ABZP=4)
         package.find_any=lambda **kwargs:device

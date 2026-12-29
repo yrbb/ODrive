@@ -130,7 +130,7 @@ static void config_clear_all() {
         encoders[i].config_ = {};
 #if BOARD_V11
         encoders[i].config_.abs_spi_cs_gpio_pin = 7 + i;
-        encoders[i].config_.pwm_gpio_pin = 1 + i;
+        encoders[i].config_.pwm_gpio_pin = 7 + i;
         encoders[i].config_.sincos_gpio_pin_sin = 1;
         encoders[i].config_.sincos_gpio_pin_cos = 2;
 #endif
@@ -698,7 +698,19 @@ extern "C" int main(void) {
         config_apply_all();
     }
 
-    // ABZP owns UART4's PA0/PA1 inputs and DMA streams until reboot.
+#if BOARD_V11
+    // Migrate the saved P pin without changing the flash layout or the AB/Z offset.
+    for (size_t i = 0; i < AXIS_COUNT; ++i) {
+        auto& config = encoders[i].config_;
+        if (config.pwm_gpio_pin != 1 && config.pwm_gpio_pin != 2) continue;
+        config.pwm_gpio_pin = 7 + i;
+        if (config.mode == Encoder::MODE_ABZP && config.pwm_phase_calibrated) {
+            config.pwm_phase_calibrated = false;
+            config.use_index = true;
+        }
+    }
+#else
+    // Legacy ABZP owns UART4's PA0/PA1 inputs and DMA streams until reboot.
     for (const auto& axis : axes) {
         if (axis.encoder_.config_.mode != Encoder::MODE_ABZP) continue;
         odrv.config_.enable_uart_a = false;
@@ -707,6 +719,7 @@ extern "C" int main(void) {
                 odrv.config_.gpio_modes[pin] = ODrive::GPIO_MODE_DIGITAL_PULL_DOWN;
         }
     }
+#endif
 
     odrv.misconfigured_ = odrv.misconfigured_
             || (odrv.config_.enable_uart_a && !uart_a)

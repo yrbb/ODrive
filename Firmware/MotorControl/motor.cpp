@@ -208,6 +208,18 @@ bool Motor::arm(PhaseControlLaw<3>* control_law) {
 
         if (!odrv.config_.enable_brake_resistor || brake_resistor_armed) {
             armed_state_ = 1;
+            // Measure residual Vector0-vs-Vector7 current offset under 50% zero-voltage PWM
+            // whenever arming from standstill so both M0 and M1 cancel switching common-mode bias.
+            auto vel = axis_->encoder_.vel_estimate_.any();
+            bool near_standstill = !vel.has_value() || std::abs(*vel) < 0.05f;
+            if (config_.motor_type == MOTOR_TYPE_HIGH_CURRENT && near_standstill) {
+                zero_calib_cnt_ = kZeroCalibSettleFrames + kZeroCalibSampleFrames;
+                zero_calib_pwm_hold_ = true;
+                zero_calib_accum_v0_ = {0.0f, 0.0f, 0.0f};
+            } else {
+                zero_calib_cnt_ = 0;
+                zero_calib_pwm_hold_ = false;
+            }
             is_armed_ = true;
         } else {
             error_ |= Motor::ERROR_BRAKE_RESISTOR_DISARMED;
@@ -274,6 +286,8 @@ bool Motor::disarm(bool* p_was_armed) {
         }
         is_armed_ = false;
         armed_state_ = 0;
+        zero_calib_cnt_ = 0;
+        zero_calib_pwm_hold_ = false;
         TIM_HandleTypeDef* timer = timer_;
         timer->Instance->BDTR &= ~TIM_BDTR_AOE; // prevent the PWMs from automatically enabling at the next update
         __HAL_TIM_MOE_DISABLE_UNCONDITIONALLY(timer);
@@ -619,18 +633,50 @@ void Motor::current_meas_cb(uint32_t timestamp, std::optional<Iph_ABC_t> current
                        && (abs(DC_calib_.phB) < max_dc_calib_)
                        && (abs(DC_calib_.phC) < max_dc_calib_);
 
+    bool zero_calib_active = false;
     if (armed_state_ == 1 || armed_state_ == 2) {
         current_meas_ = {0.0f, 0.0f, 0.0f};
         armed_state_ += 1;
+        zero_calib_active = is_armed_ && (zero_calib_cnt_ > 0);
     } else if (current.has_value() && dc_calib_valid) {
-        current_meas_ = {
+        Iph_ABC_t raw = {
             current->phA - DC_calib_.phA,
             current->phB - DC_calib_.phB,
             current->phC - DC_calib_.phC
         };
+        if (is_armed_ && zero_calib_cnt_ > 0) {
+            zero_calib_active = true;
+            // Keep overcurrent protection active on raw measurements during zero-voltage settle/sample.
+            current_meas_ = raw;
+            if (zero_calib_cnt_ <= kZeroCalibSampleFrames) {
+                zero_calib_accum_v0_.phB += raw.phB;
+                zero_calib_accum_v0_.phC += raw.phC;
+            }
+            --zero_calib_cnt_;
+            if (zero_calib_cnt_ == 0) {
+                float avgB = zero_calib_accum_v0_.phB / static_cast<float>(kZeroCalibSampleFrames);
+                float avgC = zero_calib_accum_v0_.phC / static_cast<float>(kZeroCalibSampleFrames);
+                float avgA = -(avgB + avgC);
+                if (std::abs(avgA) < 5.0f && std::abs(avgB) < 5.0f && std::abs(avgC) < 5.0f) {
+                    active_dc_calib_ = {avgA, avgB, avgC};
+                }
+                axis_->controller_.reset();
+                if (control_law_) {
+                    control_law_->reset();
+                }
+            }
+        } else {
+            current_meas_ = {
+                raw.phA - active_dc_calib_.phA,
+                raw.phB - active_dc_calib_.phB,
+                raw.phC - active_dc_calib_.phC
+            };
+        }
     } else {
         current_meas_ = std::nullopt;
     }
+
+    zero_calib_pwm_hold_ = zero_calib_active;
 
     // Run system-level checks (e.g. overvoltage/undervoltage condition)
     // The motor might be disarmed in this function. In this case the
@@ -659,7 +705,7 @@ void Motor::current_meas_cb(uint32_t timestamp, std::optional<Iph_ABC_t> current
         disarm_with_error(ERROR_UNKNOWN_CURRENT_MEASUREMENT);
     }
 
-    if (control_law_) {
+    if (control_law_ && !zero_calib_active) {
         Error err = control_law_->on_measurement(vbus_voltage,
                             current_meas_.has_value() ?
                                 std::make_optional(std::array<float, 3>{current_meas_->phA, current_meas_->phB, current_meas_->phC})
@@ -679,10 +725,14 @@ void Motor::dc_calib_cb(uint32_t timestamp, std::optional<Iph_ABC_t> current) {
     TaskTimerContext tmr{axis_->task_times_.dc_calib};
 
     if (current.has_value()) {
-        const float calib_filter_k = std::min(dc_calib_period / config_.dc_calib_tau, 1.0f);
-        DC_calib_.phA += (current->phA - DC_calib_.phA) * calib_filter_k;
-        DC_calib_.phB += (current->phB - DC_calib_.phB) * calib_filter_k;
-        DC_calib_.phC += (current->phC - DC_calib_.phC) * calib_filter_k;
+        // Freeze idle DC_calib_ while armed so PWM switching common-mode coupling into
+        // Vector 7 cannot slowly corrupt the armed Vector 0 offset captured in arm().
+        if (!is_armed_) {
+            const float calib_filter_k = std::min(dc_calib_period / config_.dc_calib_tau, 1.0f);
+            DC_calib_.phA += (current->phA - DC_calib_.phA) * calib_filter_k;
+            DC_calib_.phB += (current->phB - DC_calib_.phB) * calib_filter_k;
+            DC_calib_.phC += (current->phC - DC_calib_.phC) * calib_filter_k;
+        }
         dc_calib_running_since_ += dc_calib_period;
     } else {
         DC_calib_.phA = 0.0f;
@@ -701,26 +751,33 @@ void Motor::pwm_update_cb(uint32_t output_timestamp) {
     float pwm_timings[3] = {NAN, NAN, NAN};
     std::optional<float> i_bus;
 
-    if (control_law_) {
-        control_law_status = control_law_->get_output(
-            output_timestamp, pwm_timings, &i_bus);
-    }
+    if (is_armed_ && zero_calib_pwm_hold_) {
+        uint16_t mid = TIM_1_8_PERIOD_CLOCKS / 2;
+        uint16_t zero_timings[] = {mid, mid, mid};
+        apply_pwm_timings(zero_timings, false);
+        i_bus = 0.0f;
+    } else {
+        if (control_law_) {
+            control_law_status = control_law_->get_output(
+                output_timestamp, pwm_timings, &i_bus);
+        }
 
-    // Apply control law to calculate PWM duty cycles
-    if (is_armed_ && control_law_status == ERROR_NONE) {
-        uint16_t next_timings[] = {
-            (uint16_t)(pwm_timings[0] * (float)TIM_1_8_PERIOD_CLOCKS),
-            (uint16_t)(pwm_timings[1] * (float)TIM_1_8_PERIOD_CLOCKS),
-            (uint16_t)(pwm_timings[2] * (float)TIM_1_8_PERIOD_CLOCKS)
-        };
-        apply_pwm_timings(next_timings, false);
-    } else if (is_armed_) {
-        if (!(timer_->Instance->BDTR & TIM_BDTR_MOE) && (control_law_status == ERROR_CONTROLLER_INITIALIZING)) {
-            // If the PWM output is armed in software but not yet in
-            // hardware we tolerate the "initializing" error.
-            i_bus = 0.0f;
-        } else {
-            disarm_with_error(control_law_status);
+        // Apply control law to calculate PWM duty cycles
+        if (is_armed_ && control_law_status == ERROR_NONE) {
+            uint16_t next_timings[] = {
+                (uint16_t)(pwm_timings[0] * (float)TIM_1_8_PERIOD_CLOCKS),
+                (uint16_t)(pwm_timings[1] * (float)TIM_1_8_PERIOD_CLOCKS),
+                (uint16_t)(pwm_timings[2] * (float)TIM_1_8_PERIOD_CLOCKS)
+            };
+            apply_pwm_timings(next_timings, false);
+        } else if (is_armed_) {
+            if (!(timer_->Instance->BDTR & TIM_BDTR_MOE) && (control_law_status == ERROR_CONTROLLER_INITIALIZING)) {
+                // If the PWM output is armed in software but not yet in
+                // hardware we tolerate the "initializing" error.
+                i_bus = 0.0f;
+            } else {
+                disarm_with_error(control_law_status);
+            }
         }
     }
 
